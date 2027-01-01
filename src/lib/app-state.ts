@@ -60,37 +60,7 @@ export function getRedirectTarget(
   // Never redirect while loading
   if (state === 'loading') return null;
 
-  const isOnboarding = pathname === '/onboarding';
-  const isAuth = pathname === '/auth';
-  const isPublic = pathname === '/' || pathname === '/demo';
-  const isAppRoute =
-    !isOnboarding && !isAuth && !isPublic && pathname !== '/404';
-
-  switch (state) {
-    case 'guest':
-      // Guests without setup can access public + auth + onboarding only
-      // But they need to log in first for onboarding, so redirect to auth
-      if (isOnboarding || isAppRoute) return '/auth';
-      return null;
-
-    case 'guest_ready':
-      // Guest with local setup - can access public pages only
-      // (they can't access app routes without login)
-      if (isAppRoute || isOnboarding) return '/auth';
-      return null;
-
-    case 'user_needs_setup':
-      // Logged-in but setup incomplete -> must go to onboarding
-      if (isOnboarding) return null; // already there
-      if (isPublic || isAuth || isAppRoute) return '/onboarding';
-      return null;
-
-    case 'user_ready':
-      // Logged-in and setup done -> should not be on onboarding or auth
-      if (isOnboarding || isAuth) return '/dashboard';
-      return null;
-
-    default:
-      return null;
-  }
+  if (pathname === '/onboarding' || pathname === '/demo') return '/dashboard';
+  if (pathname === '/auth' && (state === 'user_needs_setup' || state === 'user_ready')) return '/dashboard';
+  return null;
 }

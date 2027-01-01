@@ -68,20 +68,21 @@ describe('deriveAppState', () => {
 describe('getRedirectTarget', () => {
   it('keeps guests on public pages', () => {
     expect(getRedirectTarget('guest', '/')).toBeNull();
-    expect(getRedirectTarget('guest', '/demo')).toBeNull();
+    expect(getRedirectTarget('guest', '/demo')).toBe('/dashboard');
   });
 
-  it('redirects guests away from app and onboarding routes', () => {
-    expect(getRedirectTarget('guest', '/dashboard')).toBe('/auth');
-    expect(getRedirectTarget('guest', '/onboarding')).toBe('/auth');
+  it('allows core tasks without a profile, account, or location', () => {
+    for (const path of ['/dashboard', '/tracker', '/reflection', '/quran', '/stats', '/settings']) {
+      for (const state of ['guest', 'guest_ready', 'user_needs_setup'] as const) {
+        expect(getRedirectTarget(state, path)).toBeNull();
+      }
+    }
+    expect(getRedirectTarget('guest', '/onboarding')).toBe('/dashboard');
   });
 
-  it('forces signed-in users without setup to onboarding', () => {
-    expect(getRedirectTarget('user_needs_setup', '/')).toBe('/onboarding');
-    expect(getRedirectTarget('user_needs_setup', '/dashboard')).toBe(
-      '/onboarding',
-    );
-    expect(getRedirectTarget('user_needs_setup', '/onboarding')).toBeNull();
+  it('lets a signed-in user skip setup and leave auth', () => {
+    expect(getRedirectTarget('user_needs_setup', '/onboarding')).toBe('/dashboard');
+    expect(getRedirectTarget('user_needs_setup', '/auth')).toBe('/dashboard');
   });
 
   it('moves signed-in setup-complete users away from auth/onboarding', () => {

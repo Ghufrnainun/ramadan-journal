@@ -3,30 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Moon, Loader2, ArrowLeft } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/runtime-client';
-import { lovable } from '@/integrations/lovable';
+import { useAuth } from '@/hooks/useAuth';
 import { toast } from '@/hooks/use-toast';
 import MobileContainer from '@/components/layout/MobileContainer';
-
-// Helper to detect custom domain (not Lovable-managed)
-const isCustomDomain = () => {
-  const hostname = window.location.hostname;
-  return (
-    !hostname.includes('lovable.app') &&
-    !hostname.includes('lovableproject.com')
-  );
-};
-
-const isValidOAuthRedirectUrl = (url: string) => {
-  const oauthUrl = new URL(url);
-  const isSecure = oauthUrl.protocol === 'https:';
-  const isSupabaseAuthorize =
-    oauthUrl.pathname.startsWith('/auth/v1/authorize');
-  const isGoogleHost = ['accounts.google.com', 'www.google.com'].includes(
-    oauthUrl.hostname,
-  );
-
-  return isSecure && (isSupabaseAuthorize || isGoogleHost);
-};
 
 const content = {
   id: {
@@ -34,7 +13,7 @@ const content = {
     subtitle: 'Simpan progress ibadahmu dan akses dari mana saja',
     benefits: [
       'Sync progress di semua perangkat',
-      'Data tersimpan aman di cloud',
+      'Periksa status sinkronisasi di aplikasi',
       'Tidak perlu setup ulang',
     ],
   },
@@ -43,7 +22,7 @@ const content = {
     subtitle: 'Save your worship progress and access from anywhere',
     benefits: [
       'Sync progress across all devices',
-      'Data safely stored in cloud',
+      'Check sync status in the app',
       'No need to setup again',
     ],
   },
@@ -52,96 +31,28 @@ const content = {
 const AuthPage: React.FC = () => {
   const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(false);
-  const [lang] = useState<'id' | 'en'>('id');
+  const lang = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'id';
   const t = content[lang];
 
+  const { user } = useAuth();
   useEffect(() => {
-    const url = new URL(window.location.href);
-    const oauthError =
-      url.searchParams.get('error_description') ||
-      url.searchParams.get('error');
-    if (oauthError) {
-      toast({
-        title: lang === 'id' ? 'Google OAuth error' : 'Google OAuth error',
-        description: decodeURIComponent(oauthError.replace(/\+/g, ' ')),
-        variant: 'destructive',
-      });
+    if (user) navigate('/dashboard', { replace: true });
+    const query = new URLSearchParams(window.location.search);
+    if (query.has('error') || query.has('error_description')) {
+      toast({ title: lang === 'id' ? 'Gagal masuk' : 'Sign in failed', variant: 'destructive' });
     }
-
-    // If already signed in, redirect — AppGate handles onboarding routing
-    const checkAuth = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session) {
-        navigate('/dashboard', { replace: true });
-      }
-    };
-    checkAuth();
-
-    // Listen for auth state changes
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_IN' && session) {
-        navigate('/dashboard', { replace: true });
-      }
-    });
-
-    return () => subscription.unsubscribe();
-  }, [navigate, lang]);
+  }, [user, navigate, lang]);
 
   const handleGoogleSignIn = async () => {
+    if (!supabase) return;
     setIsLoading(true);
     try {
-      if (isCustomDomain()) {
-        // Bypass Lovable auth-bridge for custom domains
-        const { data, error } = await supabase.auth.signInWithOAuth({
-          provider: 'google',
-          options: {
-            redirectTo: `${window.location.origin}/auth`,
-            skipBrowserRedirect: true,
-          },
-        });
-
-        if (error) {
-          toast({
-            title: lang === 'id' ? 'Gagal masuk' : 'Sign in failed',
-            description: error.message,
-            variant: 'destructive',
-          });
-          return;
-        }
-
-        // Validate and redirect to Google OAuth
-        if (data?.url) {
-          if (isValidOAuthRedirectUrl(data.url)) {
-            window.location.href = data.url;
-          } else {
-            throw new Error('Invalid OAuth redirect URL');
-          }
-        }
-      } else {
-        // Use Lovable managed OAuth for Lovable domains
-        const result = await lovable.auth.signInWithOAuth('google', {
-          redirect_uri: window.location.origin,
-        });
-
-        if (result.error) {
-          toast({
-            title: lang === 'id' ? 'Gagal masuk' : 'Sign in failed',
-            description: result.error.message,
-            variant: 'destructive',
-          });
-        }
-      }
-    } catch (error) {
-      console.error('Google sign in error:', error);
-      toast({
-        title: lang === 'id' ? 'Terjadi kesalahan' : 'An error occurred',
-        description: lang === 'id' ? 'Silakan coba lagi' : 'Please try again',
-        variant: 'destructive',
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google', options: { redirectTo: window.location.origin + '/auth' },
       });
+      if (error) throw error;
+    } catch {
+      toast({ title: lang === 'id' ? 'Gagal masuk' : 'Sign in failed', variant: 'destructive' });
     } finally {
       setIsLoading(false);
     }
@@ -151,6 +62,7 @@ const AuthPage: React.FC = () => {
     <MobileContainer className="flex flex-col items-center justify-center min-h-dvh px-6 py-8 pb-safe text-slate-200">
       {/* Back Button */}
       <motion.button
+        aria-label={lang === 'id' ? 'Kembali' : 'Back'}
         onClick={() => navigate('/')}
         className="absolute top-4 left-4 p-2 rounded-lg hover:bg-slate-800/50 transition-colors"
         initial={{ opacity: 0 }}
@@ -208,7 +120,7 @@ const AuthPage: React.FC = () => {
         {/* Google Sign In */}
         <button
           onClick={handleGoogleSignIn}
-          disabled={isLoading}
+          disabled={isLoading || !supabase}
           className="w-full py-4 px-6 rounded-xl font-medium bg-white text-slate-900 hover:bg-slate-100 transition-colors flex items-center justify-center gap-3 disabled:opacity-50"
         >
           {isLoading ? (
@@ -233,19 +145,19 @@ const AuthPage: React.FC = () => {
                   d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
                 />
               </svg>
-              <span>Sign in with Google</span>
+              <span>{lang === 'id' ? 'Masuk dengan Google' : 'Sign in with Google'}</span>
             </>
           )}
         </button>
 
-        {/* Demo Link */}
+        {!supabase && <p role="status">{lang === 'id' ? 'Login tidak tersedia. Catatan tamu tetap bisa dibuka.' : 'Sign-in unavailable. Guest records are still available.'}</p>}
         <p className="text-center text-slate-500 text-sm">
           {lang === 'id' ? 'Ingin coba dulu?' : 'Want to try first?'}{' '}
           <button
-            onClick={() => navigate('/demo')}
+            onClick={() => navigate('/dashboard')}
             className="text-amber-400 hover:text-amber-300 transition-colors underline underline-offset-2"
           >
-            {lang === 'id' ? 'Lihat Demo' : 'View Demo'}
+            {lang === 'id' ? 'Lanjut sebagai tamu' : 'Continue as guest'}
           </button>
         </p>
       </motion.div>

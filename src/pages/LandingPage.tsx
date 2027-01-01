@@ -21,10 +21,7 @@ import {
   Flame,
   PenLine,
 } from 'lucide-react';
-import { getRamadanInfo } from '@/lib/ramadan-dates';
 import { useAuth } from '@/hooks/useAuth';
-import { supabase } from '@/integrations/supabase/runtime-client';
-import { getProfile } from '@/lib/storage';
 
 /**
  * =====================================================================
@@ -41,9 +38,8 @@ const CONTENT = {
       subhead:
         'Track ibadah harianmu, pantau progress Quran, dan jaga konsistensi dengan companion app yang selalu menemanimu.',
       cta_primary: 'Mulai Tracking',
-      cta_secondary: 'Lihat Demo',
+      cta_secondary: 'Masuk',
       trust: ['Track Progress', 'Gratis Selamanya', 'Tanpa Iklan'],
-      countdown: 'Ramadan dimulai dalam Â±32 hari',
     },
     whisper: {
       text: 'Malam ini, izinkan dirimu istirahat. Tidak perlu mengejar angka, cukup hadir dengan hati.',
@@ -169,7 +165,7 @@ const CONTENT = {
     final: {
       title: 'Siap Raih Ramadan Terbaikmu?',
       sub: 'Mulai tracking progress harianmu hari ini. Gratis, selamanya.',
-      cta: 'Daftar Sekarang',
+      cta: 'Buka Jurnal',
       micro: 'Gratis â€¢ Tanpa Iklan â€¢ Open Source',
     },
     sticky: {
@@ -198,9 +194,8 @@ const CONTENT = {
       subhead:
         'Focus on worship and peace of heart with a privacy-first journal. No ads, no leaderboards, 100% offline-ready.',
       cta_primary: 'Start Ramadan Journal',
-      cta_secondary: 'Preview App',
+      cta_secondary: 'Sign in',
       trust: ['Data Stored Locally', 'Ad-Free', 'Open Source'],
-      countdown: 'Ramadan starts in Â±32 days',
     },
     whisper: {
       text: 'Tonight, give yourself permission to rest. No need to chase numbers, just be present.',
@@ -323,7 +318,7 @@ const CONTENT = {
     final: {
       title: 'Ready for Your Best Ramadan?',
       sub: 'Start tracking your progress today. Free, forever.',
-      cta: 'Sign Up Now',
+      cta: 'Open Journal',
       micro: 'Free â€¢ No Ads â€¢ Open Source',
     },
     sticky: {
@@ -655,34 +650,9 @@ export default function LandingPage() {
   useEffect(() => {
     if (authLoading || !user) return;
 
-    // Simple redirect: check local profile (single source of truth)
-    const profile = getProfile();
-    if (profile.setup_completed_at || profile.onboardingCompleted) {
-      navigate('/dashboard', { replace: true });
-    } else {
-      navigate('/onboarding', { replace: true });
-    }
+    navigate('/dashboard', { replace: true });
   }, [authLoading, user, navigate]);
   const localized = CONTENT[lang];
-
-  // Calculate dynamic badge text
-  const getBadgeText = () => {
-    const info = getRamadanInfo();
-    const isId = lang === 'id';
-
-    if (info.status === 'during') {
-      return isId
-        ? `Ramadan Hari ke-${info.currentDay}`
-        : `Ramadan Day ${info.currentDay}`;
-    } else if (info.status === 'after-eid') {
-      return isId ? 'Selamat Idul Fitri' : 'Eid Mubarak';
-    } else if (info.status === 'before' && info.countdown) {
-      return isId
-        ? `Ramadan dimulai dalam ${info.countdown.days} hari`
-        : `Ramadan starts in ${info.countdown.days} days`;
-    }
-    return isId ? 'Marhaban ya Ramadan' : 'Welcome Ramadan';
-  };
 
   const t = (key: string) => {
     const keys = key.split('.');
@@ -705,40 +675,6 @@ export default function LandingPage() {
       setShowSticky(latest > 500);
     });
   }, [lang, scrollY]);
-
-  // Update countdown every second
-  const [now, setNow] = useState(new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const info = getRamadanInfo(now);
-
-  const formatNumber = (num: number) => num.toString().padStart(2, '0');
-
-  // Countdown Unit Component
-  const CountdownUnit = ({
-    value,
-    label,
-  }: {
-    value: number;
-    label: string;
-  }) => (
-    <div className="flex flex-col items-center p-4 bg-white/5 border border-white/10 rounded-2xl backdrop-blur-md w-20 sm:w-24">
-      <motion.div
-        key={value}
-        initial={{ y: 10, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        exit={{ y: -10, opacity: 0 }}
-        className="text-2xl sm:text-3xl font-bold text-white font-serif"
-      >
-        {mounted ? formatNumber(value) : '--'}
-      </motion.div>
-      <span className="text-xs sm:text-xs text-slate-400 uppercase mt-1">
-        {label}
-      </span>
-    </div>
-  );
 
   if (!mounted) return null;
 
@@ -820,7 +756,7 @@ export default function LandingPage() {
             className="flex flex-col sm:flex-row items-center justify-center gap-4"
           >
             <button
-              onClick={() => navigate('/auth')}
+              onClick={() => navigate('/dashboard')}
               className="px-10 py-5 bg-amber-500 text-slate-900 font-bold rounded-full hover:bg-amber-400 transition-colors duration-300 flex items-center gap-3 shadow-[0_0_30px_rgba(245,158,11,0.3)] hover:shadow-[0_0_50px_rgba(245,158,11,0.5)] transform hover:-translate-y-1"
             >
               {t('hero.cta_primary')}
@@ -832,103 +768,14 @@ export default function LandingPage() {
               </motion.span>
             </button>
             <button
-              onClick={() => navigate('/demo')}
+              onClick={() => navigate('/auth?lang=' + lang)}
               className="px-8 py-4 border border-white/20 rounded-full text-white hover:bg-white/10 transition-colors flex items-center gap-2 text-sm font-medium group"
             >
-              {lang === 'id' ? 'Lihat Demo' : 'Try Demo'}
+              {lang === 'id' ? 'Masuk' : 'Sign in'}
               <ChevronDown className="w-4 h-4 group-hover:translate-y-1 transition-transform rotate-[-90deg]" />
             </button>
           </motion.div>
 
-          {/* COUNTDOWN / RAMADAN STATUS SECTION */}
-          <motion.div
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 1 }}
-            className="mt-16 flex flex-col items-center"
-          >
-            {info.status === 'before' && info.countdown ? (
-              <>
-                <div className="flex gap-3 sm:gap-4">
-                  <CountdownUnit
-                    value={info.countdown.days}
-                    label={lang === 'id' ? 'Hari' : 'Days'}
-                  />
-                  <CountdownUnit
-                    value={info.countdown.hours}
-                    label={lang === 'id' ? 'Jam' : 'Hours'}
-                  />
-                  <CountdownUnit
-                    value={info.countdown.minutes}
-                    label={lang === 'id' ? 'Menit' : 'Mins'}
-                  />
-                  <CountdownUnit
-                    value={info.countdown.seconds}
-                    label={lang === 'id' ? 'Detik' : 'Secs'}
-                  />
-                </div>
-                <p className="mt-6 text-sm text-slate-500 flex items-center gap-2">
-                  <Moon className="w-4 h-4 text-amber-500/60" />
-                  {lang === 'id'
-                    ? 'Menuju Maghrib Ramadan 1447H'
-                    : 'Countdown to Maghrib Ramadan 1447H'}
-                </p>
-              </>
-            ) : info.status === 'during' ? (
-              <div className="flex flex-col items-center gap-4">
-                <div className="flex items-center gap-3 px-6 py-3 bg-emerald-500/10 border border-emerald-500/30 rounded-full">
-                  <Moon className="w-5 h-5 text-emerald-400" />
-                  <span className="text-emerald-400 font-medium text-sm">
-                    {lang === 'id' ? 'Ramadan Sedang Berlangsung' : 'Ramadan is Here'}
-                  </span>
-                </div>
-                <div className="flex gap-3 sm:gap-4">
-                  <div className="flex flex-col items-center p-4 bg-amber-500/10 border border-amber-500/20 rounded-2xl backdrop-blur-md w-24">
-                    <span className="text-3xl font-bold text-amber-400 font-serif">
-                      {info.currentDay}
-                    </span>
-                    <span className="text-xs text-slate-400 uppercase mt-1">
-                      {lang === 'id' ? 'Hari ke' : 'Day'}
-                    </span>
-                  </div>
-                  <div className="flex flex-col items-center p-4 bg-white/5 border border-white/10 rounded-2xl backdrop-blur-md w-24">
-                    <span className="text-3xl font-bold text-white font-serif">
-                      {info.daysRemaining}
-                    </span>
-                    <span className="text-xs text-slate-400 uppercase mt-1">
-                      {lang === 'id' ? 'Tersisa' : 'Left'}
-                    </span>
-                  </div>
-                </div>
-                <p className="text-sm text-slate-500 mt-2">
-                  {lang === 'id'
-                    ? 'Jangan lewatkan hari ini. Mulai tracking sekarang!'
-                    : "Don't miss today. Start tracking now!"}
-                </p>
-              </div>
-            ) : info.status === 'after-eid' ? (
-              <div className="flex flex-col items-center gap-4">
-                <motion.div
-                  animate={{ scale: [1, 1.05, 1] }}
-                  transition={{ duration: 3, repeat: Infinity }}
-                  className="text-4xl sm:text-5xl font-serif text-amber-400"
-                >
-                  {lang === 'id' ? '🌙 Selamat Idul Fitri' : '🌙 Eid Mubarak'}
-                </motion.div>
-                <p className="text-slate-400 text-sm">
-                  {lang === 'id'
-                    ? 'Taqabbalallahu minna wa minkum'
-                    : 'May Allah accept from us and from you'}
-                </p>
-              </div>
-            ) : (
-              <div className="px-8 py-4 bg-white/5 border border-white/10 rounded-2xl backdrop-blur-md">
-                <span className="text-xl sm:text-2xl font-serif text-amber-400">
-                  {getBadgeText()}
-                </span>
-              </div>
-            )}
-          </motion.div>
 
           <motion.div
             initial={{ opacity: 0 }}
@@ -1408,16 +1255,16 @@ export default function LandingPage() {
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
             <button
-              onClick={() => navigate('/auth')}
+              onClick={() => navigate('/dashboard')}
               className="px-10 py-5 bg-amber-500 text-slate-900 font-bold text-lg rounded-full hover:bg-amber-400 transition-colors duration-300"
             >
               {t('final.cta')}
             </button>
             <button
-              onClick={() => navigate('/demo')}
+              onClick={() => navigate('/auth?lang=' + lang)}
               className="px-8 py-4 border border-white/20 rounded-full text-white hover:bg-white/10 transition-colors text-sm font-medium"
             >
-              {lang === 'id' ? 'Coba Demo Dulu' : 'Try Demo First'}
+              {lang === 'id' ? 'Masuk' : 'Sign in'}
             </button>
           </div>
 
@@ -1459,7 +1306,7 @@ export default function LandingPage() {
             <div className="flex items-center justify-between gap-4">
               <span className="text-sm text-slate-300">{t('sticky.text')}</span>
               <button
-                onClick={() => navigate('/auth')}
+                onClick={() => navigate('/dashboard')}
                 className="px-6 py-3 bg-amber-500 text-slate-900 font-semibold rounded-full text-sm"
               >
                 {t('sticky.cta')}
