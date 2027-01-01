@@ -51,7 +51,7 @@ CREATE TABLE ramadan_goals (
 );
 
 -- 5. Daily Status Table (untuk intention & mood)
-CREATE TABLE daily_status (
+CREATE TABLE IF NOT EXISTS daily_status (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL,
   date date NOT NULL DEFAULT CURRENT_DATE,
@@ -63,7 +63,7 @@ CREATE TABLE daily_status (
 );
 
 -- 6. Reflections Table
-CREATE TABLE reflections (
+CREATE TABLE IF NOT EXISTS reflections (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL,
   date date NOT NULL DEFAULT CURRENT_DATE,
@@ -76,6 +76,26 @@ CREATE TABLE reflections (
   updated_at timestamptz DEFAULT now(),
   UNIQUE(user_id, date)
 );
+
+-- The earlier full-features schema already has daily status and reflections.
+-- Preserve original prompt/content columns and IDs while supporting both clients.
+ALTER TABLE public.reflections
+  ADD COLUMN IF NOT EXISTS prompt text,
+  ADD COLUMN IF NOT EXISTS prompt_id text,
+  ADD COLUMN IF NOT EXISTS prompt_text jsonb;
+
+UPDATE public.reflections
+SET prompt_id = coalesce(prompt_id, 'legacy'),
+    prompt_text = coalesce(prompt_text, jsonb_build_object('id', prompt, 'en', prompt))
+WHERE prompt_id IS NULL OR prompt_text IS NULL;
+
+ALTER TABLE public.reflections
+  ALTER COLUMN prompt_id SET DEFAULT 'legacy',
+  ALTER COLUMN prompt_id SET NOT NULL,
+  ALTER COLUMN prompt_text SET DEFAULT '{}'::jsonb,
+  ALTER COLUMN prompt_text SET NOT NULL,
+  ALTER COLUMN content DROP NOT NULL;
+
 
 -- Enable RLS
 ALTER TABLE fasting_log ENABLE ROW LEVEL SECURITY;
@@ -162,10 +182,12 @@ CREATE TRIGGER update_ramadan_goals_updated_at
   BEFORE UPDATE ON ramadan_goals
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS update_daily_status_updated_at ON public.daily_status;
 CREATE TRIGGER update_daily_status_updated_at
   BEFORE UPDATE ON daily_status
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS update_reflections_updated_at ON public.reflections;
 CREATE TRIGGER update_reflections_updated_at
   BEFORE UPDATE ON reflections
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
