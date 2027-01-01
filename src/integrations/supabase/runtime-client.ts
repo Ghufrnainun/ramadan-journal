@@ -16,20 +16,26 @@ const envKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefin
 const winUrl = typeof window !== 'undefined' ? window.__APP_PUBLIC_CONFIG__?.supabaseUrl : undefined;
 const winKey = typeof window !== 'undefined' ? window.__APP_PUBLIC_CONFIG__?.supabaseAnonKey : undefined;
 
-const SUPABASE_URL = envUrl || winUrl;
-const SUPABASE_PUBLISHABLE_KEY = envKey || winKey;
+const url = envUrl && envKey ? envUrl : winUrl;
+const key = envUrl && envKey ? envKey : winKey;
 
-if (!SUPABASE_URL) {
-  throw new Error('supabaseUrl is required (missing VITE_SUPABASE_URL / runtime config)');
-}
-if (!SUPABASE_PUBLISHABLE_KEY) {
-  throw new Error('supabaseAnonKey is required (missing VITE_SUPABASE_PUBLISHABLE_KEY / runtime config)');
+function validEndpoint(value: string) {
+  try {
+    const parsed = new URL(value);
+    return !parsed.username && !parsed.password && !parsed.search && !parsed.hash &&
+      (parsed.protocol === 'https:' || (parsed.protocol === 'http:' &&
+        ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)));
+  } catch {
+    return false;
+  }
 }
 
-export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  auth: {
-    storage: localStorage,
-    persistSession: true,
-    autoRefreshToken: true,
+export const hasBackend = Boolean(url && validEndpoint(url) && typeof key === 'string' && key.trim());
+
+// Missing runtime configuration must never block on-device records.
+export const supabase = hasBackend ? createClient<Database>(url, key, {
+  global: {
+    fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(15_000) }),
   },
-});
+  auth: { persistSession: true, autoRefreshToken: true },
+}) : null;

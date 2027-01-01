@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/runtime-client';
+import type { Database } from '@/integrations/supabase/types';
 
 type SyncOperation = 'insert' | 'upsert' | 'update' | 'delete';
 
@@ -37,7 +38,7 @@ export interface SyncQueueStats {
 const CACHE_PREFIX = 'myramadhanku_cache';
 const QUEUE_KEY = 'myramadhanku_sync_queue';
 const MAX_RETRY = 8;
-const MAX_QUEUE_ITEMS = 500;
+
 const SYNC_EVENT = 'myramadhanku:sync-queue-changed';
 
 let drainInFlight = false;
@@ -145,11 +146,6 @@ const compactQueue = (queue: QueuedMutation[]): QueuedMutation[] => {
   return [...dedupeMap.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 };
 
-const pruneQueue = (queue: QueuedMutation[]): QueuedMutation[] => {
-  if (queue.length <= MAX_QUEUE_ITEMS) return queue;
-  return queue.slice(queue.length - MAX_QUEUE_ITEMS);
-};
-
 export const queueMutation = (input: QueueMutationInput): void => {
   const dedupeKey = buildDedupeKey(input);
   const queue = getSyncQueueSnapshot();
@@ -166,70 +162,70 @@ export const queueMutation = (input: QueueMutationInput): void => {
     lastError: input.lastError,
     dedupeKey,
   });
-  writeQueue(pruneQueue(compactQueue(queue)));
+  writeQueue(compactQueue(queue));
 };
 
-const applyMatch = (
-  query: {
-    eq: (column: string, value: unknown) => unknown;
-  },
-  match?: Record<string, unknown>,
-) => {
-  if (!match) return query;
-  let cursor: unknown = query;
-  for (const [column, value] of Object.entries(match)) {
-    if (isObject(cursor) && typeof (cursor as any).eq === 'function') {
-      cursor = (cursor as any).eq(column, value);
-    }
-  }
-  return cursor;
-};
+const legacyTables = [
+  'profiles', 'daily_status', 'daily_tracker', 'reading_progress', 'dhikr_sessions',
+  'ramadan_goals', 'reflections', 'tarawih_log', 'sedekah_log', 'fasting_log',
+] as const satisfies readonly (keyof Database['public']['Tables'])[];
+
+interface LegacyMutationQuery extends PromiseLike<{ error: unknown }> {
+  eq(column: string, value: unknown): LegacyMutationQuery;
+}
 
 const executeMutation = async (task: QueuedMutation): Promise<void> => {
-  const table = task.table as any;
-  switch (task.operation) {
-    case 'insert': {
-      const { error } = await supabase
-        .from(table)
-        .insert(task.payload as any);
-      if (error) throw error;
-      return;
-    }
-    case 'upsert': {
-      const { error } = await supabase
-        .from(table)
-        .upsert(task.payload as any, {
-          onConflict: task.onConflict,
-        });
-      if (error) throw error;
-      return;
-    }
-    case 'update': {
-      const query = supabase.from(table).update(task.payload as any);
-      const scoped = applyMatch(query as any, task.match) as {
-        then: PromiseLike<unknown>['then'];
-      };
-      const { error } = (await scoped) as { error: unknown };
-      if (error) throw error;
-      return;
-    }
-    case 'delete': {
-      const query = supabase.from(table).delete();
-      const scoped = applyMatch(query as any, task.match) as {
-        then: PromiseLike<unknown>['then'];
-      };
-      const { error } = (await scoped) as { error: unknown };
-      if (error) throw error;
-      return;
-    }
-    default:
-      return;
+  const table = legacyTables.find((name) => name === task.table);
+  if (!supabase || !table) throw new Error('Unsupported legacy mutation');
+  const query = supabase.from(table);
+  const payload = { ...task.payload, user_id: task.userId };
+  if (task.operation === 'insert' || task.operation === 'upsert') {
+    const { error } = await (task.operation === 'insert'
+      ? query.insert(payload as Database['public']['Tables'][typeof table]['Insert'])
+      : query.upsert(payload as Database['public']['Tables'][typeof table]['Insert'], { onConflict: task.onConflict }));
+    if (error) throw error;
+    return;
   }
+
+  if (!task.match || Object.keys(task.match).length === 0) throw new Error('Missing legacy mutation match');
+  const mutation = (task.operation === 'update' ? query.update(payload) : query.delete()) as unknown as LegacyMutationQuery;
+  let scoped = mutation.eq('user_id', task.userId);
+  for (const [column, value] of Object.entries(task.match)) scoped = scoped.eq(column, value);
+  const { error } = await scoped;
+  if (error) throw error;
 };
+export function getOwnerLegacyLocal(userId: string) {
+  const prefix = getScopedCacheKey('', userId);
+  const cache: Record<string, unknown> = Object.create(null);
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (key?.startsWith(prefix)) {
+      const raw = localStorage.getItem(key);
+      if (raw !== null) {
+        try {
+          cache[key.slice(prefix.length)] = JSON.parse(raw);
+        } catch {
+          cache[key.slice(prefix.length)] = raw;
+        }
+      }
+    }
+  }
+  return { cache, pending: getSyncQueueSnapshot().filter((op) => op.userId === userId) };
+}
+
+export function clearOwnerLegacyLocal(userId: string) {
+  const prefix = getScopedCacheKey('', userId);
+  for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+    const key = localStorage.key(index);
+    if (key?.startsWith(prefix)) localStorage.removeItem(key);
+  }
+  const queue = getSyncQueueSnapshot();
+  if (queue.some((op) => op.userId === userId)) writeQueue(queue.filter((op) => op.userId !== userId));
+}
 
 export const getSyncQueueStats = (userId?: string | null): SyncQueueStats => {
   const queue = getSyncQueueSnapshot();
-  const filtered = userId ? queue.filter((item) => item.userId === userId) : queue;
+  const filtered = userId === undefined ? queue : queue.filter((item) => item.userId === userId);
   const failed = filtered.filter((item) => !!item.lastError).length;
   const maxRetryReached = filtered.filter((item) => item.retryCount >= MAX_RETRY).length;
   return {
@@ -245,53 +241,45 @@ export const subscribeSyncQueue = (handler: () => void): (() => void) => {
   if (typeof window === 'undefined') return () => {};
   const wrapped = () => handler();
   window.addEventListener(SYNC_EVENT, wrapped);
+  window.addEventListener('storage', wrapped);
   window.addEventListener('online', wrapped);
   window.addEventListener('offline', wrapped);
   return () => {
     window.removeEventListener(SYNC_EVENT, wrapped);
+    window.removeEventListener('storage', wrapped);
     window.removeEventListener('online', wrapped);
     window.removeEventListener('offline', wrapped);
   };
 };
 
 export const drainSyncQueue = async (): Promise<void> => {
-  if (drainInFlight) return;
+  if (drainInFlight || !supabase) return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return;
 
   drainInFlight = true;
   try {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
     const queue = getSyncQueueSnapshot();
-    if (queue.length === 0) return;
-
-    const keep: QueuedMutation[] = [];
     for (const task of queue) {
-      if (task.userId !== user.id) {
-        keep.push(task);
-        continue;
-      }
+      if (task.userId !== user.id || task.retryCount >= MAX_RETRY) continue;
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user.id !== user.id) return;
 
-      if (task.retryCount >= MAX_RETRY) {
-        keep.push(task);
-        continue;
-      }
-
+      let failure: QueuedMutation | null = null;
       try {
         await executeMutation(task);
-      } catch (error) {
-        keep.push({
-          ...task,
-          retryCount: task.retryCount + 1,
-          lastError: error instanceof Error ? error.message : 'Unknown sync error',
-        });
+      } catch {
+        failure = { ...task, retryCount: task.retryCount + 1, lastError: 'Legacy sync failed' };
       }
-    }
 
-    writeQueue(pruneQueue(compactQueue(keep)));
+      // A mutation may have been queued while this request was in flight.
+      const current = getSyncQueueSnapshot();
+      if (!current.some((item) => item.id === task.id)) continue;
+      writeQueue(failure
+        ? current.map((item) => item.id === task.id ? failure : item)
+        : current.filter((item) => item.id !== task.id));
+    }
   } finally {
     drainInFlight = false;
   }

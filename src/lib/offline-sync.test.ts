@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getSyncQueueSnapshot,
   getSyncQueueStats,
   queueMutation,
 } from '@/lib/offline-sync';
+
+vi.mock('@/integrations/supabase/runtime-client', () => ({ supabase: {} }));
 
 describe('offline-sync queue', () => {
   beforeEach(() => {
@@ -41,7 +43,7 @@ describe('offline-sync queue', () => {
     ]);
   });
 
-  it('prunes queue to max size', () => {
+  it('preserves every unique operation across reopens', () => {
     for (let i = 0; i < 550; i += 1) {
       queueMutation({
         userId: 'u1',
@@ -52,7 +54,8 @@ describe('offline-sync queue', () => {
     }
 
     const queue = getSyncQueueSnapshot();
-    expect(queue.length).toBeLessThanOrEqual(500);
+    expect(queue).toHaveLength(550);
+    expect(queue.map((item) => item.payload?.id)).toEqual(Array.from({ length: 550 }, (_, i) => 'goal-' + i));
   });
 
   it('reports sync stats per user', () => {
