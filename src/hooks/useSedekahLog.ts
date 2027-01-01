@@ -66,7 +66,7 @@ export const useSedekahLog = () => {
       try {
         const { data, error } = await supabase
           .from('sedekah_log')
-          .upsert(optimistic as any, { onConflict: 'user_id,date' })
+          .upsert(optimistic, { onConflict: 'user_id,date' })
           .select()
           .single();
 
@@ -83,7 +83,7 @@ export const useSedekahLog = () => {
           userId: user.id,
           table: 'sedekah_log',
           operation: 'upsert',
-          payload: optimistic as any,
+          payload: optimistic,
           onConflict: 'user_id,date',
           lastError: error instanceof Error ? error.message : 'Failed to upsert sedekah log',
         });

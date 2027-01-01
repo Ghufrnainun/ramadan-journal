@@ -74,7 +74,7 @@ export const useDhikrSessions = (date?: string) => {
       try {
         const { data, error } = await supabase
           .from('dhikr_sessions')
-          .upsert(optimistic as any, { onConflict: 'user_id,preset_id,date' })
+          .upsert(optimistic, { onConflict: 'user_id,preset_id,date' })
           .select()
           .single();
 
@@ -91,7 +91,7 @@ export const useDhikrSessions = (date?: string) => {
           userId: user.id,
           table: 'dhikr_sessions',
           operation: 'upsert',
-          payload: optimistic as any,
+          payload: optimistic,
           onConflict: 'user_id,preset_id,date',
           lastError: error instanceof Error ? error.message : 'Failed to upsert dhikr session',
         });

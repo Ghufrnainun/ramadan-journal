@@ -82,7 +82,7 @@ export const useReflections = (date?: string) => {
       try {
         const { data, error } = await supabase
           .from('reflections')
-          .insert(optimistic as any)
+          .insert(optimistic)
           .select()
           .single();
 
@@ -96,7 +96,7 @@ export const useReflections = (date?: string) => {
           userId: user.id,
           table: 'reflections',
           operation: 'insert',
-          payload: optimistic as any,
+          payload: optimistic,
           lastError: error instanceof Error ? error.message : 'Failed to create reflection',
         });
         scheduleSyncQueueDrain(1500);
@@ -127,7 +127,7 @@ export const useReflections = (date?: string) => {
       try {
         const { data, error } = await supabase
           .from('reflections')
-          .update({ ...update, id: undefined } as any)
+          .update({ ...update, id: undefined })
           .eq('id', update.id)
           .select()
           .single();
@@ -217,7 +217,7 @@ export const useReflections = (date?: string) => {
       try {
         const { data, error } = await supabase
           .from('reflections')
-          .upsert(optimistic as any, { onConflict: 'user_id,date' })
+          .upsert(optimistic, { onConflict: 'user_id,date' })
           .select()
           .single();
 
@@ -231,7 +231,7 @@ export const useReflections = (date?: string) => {
           userId: user.id,
           table: 'reflections',
           operation: 'upsert',
-          payload: optimistic as any,
+          payload: optimistic,
           onConflict: 'user_id,date',
           lastError: error instanceof Error ? error.message : 'Failed to upsert reflection',
         });

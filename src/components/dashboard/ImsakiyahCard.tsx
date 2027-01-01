@@ -108,8 +108,7 @@ const ImsakiyahCard: React.FC<ImsakiyahCardProps> = ({
         if (!isMounted) return;
         setError('noData');
       } finally {
-        if (!isMounted) return;
-        setIsLoading(false);
+        if (isMounted) setIsLoading(false);
       }
     };
 

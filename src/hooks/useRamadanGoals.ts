@@ -69,7 +69,7 @@ export const useRamadanGoals = () => {
       try {
         const { data, error } = await supabase
           .from('ramadan_goals')
-          .insert(optimistic as any)
+          .insert(optimistic)
           .select()
           .single();
 
@@ -86,7 +86,7 @@ export const useRamadanGoals = () => {
           userId: user.id,
           table: 'ramadan_goals',
           operation: 'insert',
-          payload: optimistic as any,
+          payload: optimistic,
           lastError: error instanceof Error ? error.message : 'Failed to create goal',
         });
         scheduleSyncQueueDrain(1500);

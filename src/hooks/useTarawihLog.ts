@@ -73,7 +73,7 @@ export const useTarawihLog = () => {
       try {
         const { data, error } = await supabase
           .from('tarawih_log')
-          .upsert(optimistic as any, { onConflict: 'user_id,date' })
+          .upsert(optimistic, { onConflict: 'user_id,date' })
           .select()
           .single();
 
@@ -90,7 +90,7 @@ export const useTarawihLog = () => {
           userId: user.id,
           table: 'tarawih_log',
           operation: 'upsert',
-          payload: optimistic as any,
+          payload: optimistic,
           onConflict: 'user_id,date',
           lastError: error instanceof Error ? error.message : 'Failed to upsert tarawih log',
         });
