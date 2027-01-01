@@ -143,8 +143,10 @@ export function createSeasonService({
         if (!first || parsed.some((day, index) => shiftLocalDay(first, index) !== day)) return unavailable('invalid-response');
         const estimate = (day: string): SeasonBoundary => ({ day, status: 'estimated', source: 'AlAdhan', reviewedAt: now().toISOString() });
         const season = applyRevisions(reconcileSeason(null, {
-          id, region, revision: profile.revision, start: estimate(first), end: estimate(parsed[parsed.length - 1]!),
-        }));
+          id, region, revision: profile.revision,
+          start: authoritative?.startStatus === 'confirmed' ? authoritative.boundaries.start : estimate(first),
+          end: authoritative?.endStatus === 'confirmed' ? authoritative.boundaries.end : estimate(parsed[parsed.length - 1]!),
+        }, profile.authority));
         return season ? { status: 'available', season } : unavailable('invalid-response');
       } catch {
         return unavailable('request-failed');

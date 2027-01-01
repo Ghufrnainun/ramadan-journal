@@ -27,6 +27,19 @@ describe('regional seasons', () => {
     expect(original?.start).toBe('2026-02-18');
   });
 
+  it('keeps a confirmed start even when a forecast has a later profile revision', async () => {
+    const data = Array.from({ length: 29 }, (_, index) => ({
+      gregorian: { date: new Date(Date.UTC(2026, 1, 19 + index)).toISOString().slice(0, 10).split('-').reverse().join('-') },
+      hijri: { month: { number: 9 }, year: '1447', day: String(index + 1) },
+    }));
+    const result = await createSeasonService({
+      profiles: [{ region: 'ID', authority: 'Test', evidence: 'synthetic', revision: 5 }],
+      regionalRevisions: [{ ...estimate, id: 'id-1447', revision: 2, start: boundary('2026-02-18', 'confirmed', 'Test'), end: null }],
+      fetch: async () => Response.json({ code: 200, data }),
+    }).load('ID', 1447);
+    expect(result).toMatchObject({ status: 'available', season: { start: '2026-02-18', startStatus: 'confirmed' } });
+  });
+
   it('never promotes an estimate or another authority to regional confirmation', () => {
     const season = reconcileSeason(null, {
       ...estimate, start: boundary('2026-02-18', 'confirmed', 'AlAdhan'),
