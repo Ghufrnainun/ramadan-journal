@@ -235,7 +235,35 @@ async function exercise(engine) {
     assert.deepEqual(exported.pending, []);
     await context.setOffline(false);
     console.log(engine.name(), 'guest export verified', exported.records.length, 'records');
-    if (engine !== chromium) return;
+    if (engine !== chromium) {
+      // Interrupt one domain record while keeping the owner envelope valid.
+      await page.evaluate(async () => {
+        const open = indexedDB.open('teman-ramadhan-private');
+        await new Promise((resolve, reject) => {
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction('owners', 'readwrite');
+            const store = tx.objectStore('owners');
+            const request = store.get('guest');
+            request.onsuccess = () => {
+              const data = request.result;
+              data.records.find(row => row.key.endsWith(':journal')).value.kind = 'unknown';
+              store.put(data, 'guest');
+            };
+            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onabort = () => reject(tx.error);
+          };
+        });
+      });
+      await page.reload();
+      await see(page, 'Data tidak valid');
+      const recovery = await exportData(page, 'Ekspor data pribadi');
+      assert.equal(recovery.records.length, exported.records.length);
+      assert.equal(recovery.records.find(row => row.key.endsWith(':journal')).value.data.text, 'Synthetic guest note');
+      console.log('Recovered owner export with a malformed journal');
+      return;
+    }
     const other = await openPage(context);
     await other.goto(origin + '/reflection');
     await other.getByLabel('Private journal').fill('Synthetic concurrent draft');

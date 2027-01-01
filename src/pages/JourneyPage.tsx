@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { VerifiedCityPicker, VerifiedSchedule } from '@/components/dashboard/VerifiedSchedule';
-import { Account } from '@/components/journey/Account';
+import { Account, ExportControl } from '@/components/journey/Account';
 import { Archive } from '@/components/journey/Archive';
 import { Goals, JournalEditor, Tracker, type Run } from '@/components/journey/Records';
 import Reading from '@/components/journey/Reading';
@@ -9,6 +9,7 @@ import MobileContainer from '@/components/layout/MobileContainer';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { useAuth } from '@/hooks/useAuth';
 import { createJourney } from '@/lib/journey';
 import { formatFor } from '@/lib/journey/format';
 import { loadSession, type SessionData } from '@/lib/journey/session';
@@ -28,6 +29,7 @@ const unapproved: readonly Season[] = [];
 export default function JourneyPage({ store, periods = unapproved }: {
   store: PrivateStore; periods?: readonly Season[];
 }) {
+  const { signOut } = useAuth();
   const page = useLocation().pathname.slice(1);
   const navigate = useNavigate();
   const [query, setQuery] = useSearchParams();
@@ -92,8 +94,12 @@ export default function JourneyPage({ store, periods = unapproved }: {
   const id = lang === 'id';
   const format = formatFor(lang);
   const path = page === 'bookmarks' ? 'quran' : page === 'calendar' ? 'stats' : page;
-  if (!data) return error ? <div role="alert">{format.error(error)}
-    <Button onClick={() => { setError(null); void refresh(); }}>{id ? 'Coba lagi' : 'Retry'}</Button></div> : <p role="status">…</p>;
+  if (!data) return error ? <main aria-busy={busy}>
+    <p role="alert">{format.error(error)}</p>
+    <Button disabled={busy} onClick={() => { setError(null); void refresh(); }}>{id ? 'Coba lagi' : 'Retry'}</Button>
+    <ExportControl store={store} run={run} lang={lang} />
+    {store.owner.kind === 'account' && <Button disabled={busy} onClick={() => run(signOut)}>{id ? 'Keluar' : 'Sign out'}</Button>}
+  </main> : <p role="status">…</p>;
   const { day, season, entries, versions, status } = data;
   const editor = ['tracker', 'reflection', 'goals'].includes(path);
   const props = { lang, journey, day, entries, run };

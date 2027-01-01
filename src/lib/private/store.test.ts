@@ -65,6 +65,34 @@ function changeFrom(operation: PrivateOperation, version = operation.baseVersion
   };
 }
 describe('private data recovery', () => {
+  it('rejects an unknown database schema without replacing its contents', async () => {
+    const name = 'newer-schema';
+    const guest = createPrivateStore({ owner: { kind: 'guest' }, databaseName: name });
+    await guest.put('synthetic', true);
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const incoming = { schemaVersion: 7, records: [{ key: 'preserved' }] };
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('owners', 'readwrite');
+        tx.objectStore('owners').put(incoming, 'guest');
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+      await expect(guest.read('synthetic')).rejects.toMatchObject({ code: 'corrupt' });
+      await expect(guest.put('synthetic', false)).rejects.toMatchObject({ code: 'corrupt' });
+      const raw = await new Promise((resolve, reject) => {
+        const request = db.transaction('owners').objectStore('owners').get('guest');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      expect(raw).toEqual(incoming);
+    } finally { db.close(); }
+  });
+
   it('keeps a pending journal if the acknowledgement contains a different value', async () => {
     const store = account('mismatched-ack', 'a', {
       verify: async () => {}, legacy: async () => ({}), changes: async () => [], deleteAccount: async () => {},

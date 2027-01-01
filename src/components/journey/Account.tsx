@@ -6,16 +6,8 @@ import type { Lang } from '@/i18n';
 import type { PrivateConflict, PrivateLegacyArchive, PrivateStore } from '@/lib/private';
 import type { Run } from './Records';
 
-export function Account({ store, conflicts, lang, run }: {
-  store: PrivateStore; conflicts: PrivateConflict[]; lang: Lang; run: Run;
-}) {
+export function ExportControl({ store, run, lang }: { store: PrivateStore; run: Run; lang: Lang }) {
   const id = lang === 'id';
-  const { signOut } = useAuth();
-  const [legacy, setLegacy] = useState<PrivateLegacyArchive>();
-  const [importCount, setImportCount] = useState<number>();
-  const [declined, setDeclined] = useState(false);
-  const guest = store.owner.kind === 'guest';
-
   async function download() {
     const data = await store.export();
     const href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
@@ -26,9 +18,24 @@ export function Account({ store, conflicts, lang, run }: {
     setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
 
-  return <section className="space-y-3">
+  return <>
     <p>{id ? 'Ekspor berisi data pribadi. Simpan di tempat aman.' : 'Exports contain private data. Keep them safe.'}</p>
     <Button onClick={() => run(download)}>{id ? 'Ekspor data pribadi' : 'Export private data'}</Button>
+  </>;
+}
+
+export function Account({ store, conflicts, lang, run }: {
+  store: PrivateStore; conflicts: PrivateConflict[]; lang: Lang; run: Run;
+}) {
+  const id = lang === 'id';
+  const { signOut } = useAuth();
+  const [legacy, setLegacy] = useState<PrivateLegacyArchive>();
+  const [importCount, setImportCount] = useState<number>();
+  const [declined, setDeclined] = useState(false);
+  const guest = store.owner.kind === 'guest';
+
+  return <section className="space-y-3">
+    <ExportControl store={store} run={run} lang={lang} />
     {guest ? <>
       <p>{id ? 'Data tamu bisa hilang jika penyimpanan browser dihapus.' : 'Clearing browser storage can erase guest data.'}</p>
       <Link className="underline" to={'/auth?lang=' + lang}>{id ? 'Masuk dengan Google' : 'Sign in with Google'}</Link>
