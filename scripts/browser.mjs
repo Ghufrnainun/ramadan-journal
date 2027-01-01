@@ -1,0 +1,330 @@
+import { strict as assert } from 'node:assert';
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { performance } from 'node:perf_hooks';
+import { chromium, webkit } from 'playwright-core';
+import { PGlite } from '@electric-sql/pglite';
+import { asUser, bootstrap, migrate, ownerA, ownerB, sessionA, sessionB } from './private/fixture.mjs';
+
+const headers = await readFile(new URL('../dist/_headers', import.meta.url), 'utf8');
+const csp = headers.match(/Content-Security-Policy: (.+)/)?.[1];
+assert.ok(csp?.includes("script-src 'self'") && csp.includes("object-src 'none'"));
+const db = await PGlite.create();
+const identities = [ownerA, ownerB].map((id, i) => ({
+  id, session: i ? sessionB : sessionA, token: randomUUID(), refresh: randomUUID(),
+}));
+const anon = randomUUID();
+let upgraded = false;
+let interrupt = false;
+const replay = [];
+const errors = [];
+const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png',
+  webmanifest: 'application/manifest+json', svg: 'image/svg+xml', ico: 'image/x-icon' };
+const routes = new Set(['/', '/auth', '/dashboard', '/quran', '/bookmarks', '/tracker', '/reflection',
+  '/calendar', '/stats', '/goals', '/settings']);
+let origin;
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, origin).pathname;
+  function json(data, status = 200) {
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'private, no-store' });
+    res.end(JSON.stringify(data));
+  }
+  try {
+    if (path === '/app-public-config.json') return json({ supabaseUrl: origin, supabaseAnonKey: anon });
+    if (path.startsWith('/auth/') || path.startsWith('/rest/')) {
+      const identity = identities.find(user => 'Bearer ' + user.token === req.headers.authorization);
+      if (!identity || req.headers.apikey !== anon) return json({ message: 'unauthorized' }, 401);
+      if (path === '/auth/v1/user') return json({ id: identity.id, aud: 'authenticated',
+        role: 'authenticated', app_metadata: { provider: 'google' }, user_metadata: {} });
+      if (path === '/auth/v1/logout') return json({});
+      if (req.method !== 'POST') return json({}, 405);
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const args = JSON.parse(raw);
+      const rpc = path.slice('/rest/v1/rpc/'.length);
+      const queries = {
+        private_apply: ['select public.private_apply($1::uuid, $2::jsonb) as result', [args.p_owner, JSON.stringify(args.p_operations)]],
+        private_changes: ['select public.private_changes($1::uuid, $2::text, $3::integer) as result', [args.p_owner, args.p_after, args.p_limit]],
+        private_legacy: ['select public.private_legacy($1::uuid) as result', [args.p_owner]],
+        private_delete_account: ['select public.private_delete_account($1::uuid, $2::boolean) as result', [args.p_owner, args.p_confirmed]],
+      };
+      if (!Object.hasOwn(queries, rpc)) return json({}, 404);
+      const result = await asUser(db, identity.id, identity.session, tx => tx.query(...queries[rpc]));
+      if (rpc === 'private_apply') {
+        replay.push(...args.p_operations.map(operation => operation.id));
+        if (interrupt) { interrupt = false; res.destroy(); return; }
+      }
+      return json(result.rows[0].result);
+    }
+
+    const file = routes.has(path) ? '/index.html' : path;
+    if (!/^\/(assets\/)?[\w.-]+\.(html|webmanifest|js|css|svg|png|ico)$/.test(file)) {
+      res.writeHead(404).end();
+      return;
+    }
+    let content = await readFile(new URL('../dist' + file, import.meta.url));
+    if (file === '/sw.js' && upgraded) {
+      const source = content.toString();
+      content = source.replace(/("revision":")([^"]+)/, '$1update-$2');
+      assert.notEqual(content, source);
+    }
+    res.setHeader('Content-Security-Policy', csp);
+    res.writeHead(200, { 'content-type': mime[file.split('.').pop()], 'cache-control': 'no-cache' });
+    res.end(content);
+  } catch (error) {
+    errors.push(error.code || error.name);
+    json({ code: error.code }, 500);
+  }
+});
+
+function openPage(context) {
+  return context.newPage().then(page => {
+    page.setDefaultTimeout(8500);
+    page.on('pageerror', error => errors.push(error.name));
+    return page;
+  });
+}
+const by = (page, role, name) => page.getByRole(role, { name, exact: true });
+const press = (page, name) => by(page, 'button', name).click();
+const follow = (page, name) => by(page, 'link', name).click();
+const see = (page, text) => page.getByText(text, { exact: false }).first().waitFor();
+async function exportData(page, label) {
+  await page.locator('main[aria-busy=false]').waitFor();
+  const download = page.waitForEvent('download');
+  await press(page, label);
+  const file = await download;
+  return JSON.parse(await readFile(await file.path(), 'utf8'));
+}
+async function signIn(page, who) {
+  const user = identities[who];
+  const fragment = new URLSearchParams({ access_token: user.token, refresh_token: user.refresh,
+    expires_in: '3600', token_type: 'bearer', type: 'signup' });
+  await page.goto(origin + '/auth#' + fragment);
+  await see(page, 'Akun · Tersinkron');
+}
+
+async function measureStartup() {
+  const browser = await chromium.launch();
+  const elapsed = [];
+  const counts = [];
+  try {
+    for (let i = 0; i < 5; i++) {
+      const context = await browser.newContext({ serviceWorkers: 'block' });
+      let count = 0;
+      await context.route('**/*', route => {
+        if (!route.request().url().startsWith(origin + '/')) return route.abort();
+        count++;
+        return route.continue();
+      });
+      const page = await openPage(context);
+      const start = performance.now();
+      await page.goto(origin + '/dashboard');
+      await page.locator('button').first().waitFor();
+      elapsed.push(Math.round(performance.now() - start));
+      counts.push(count);
+      assert.equal(page.url(), origin + '/dashboard');
+      await context.close();
+    }
+    console.log('Chromium fresh contexts, first button ms / local requests', elapsed, counts);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function exercise(engine) {
+  const browser = await engine.launch();
+  const context = await browser.newContext({
+    viewport: { width: engine === chromium ? 360 : 820, height: 800 },
+    timezoneId: 'America/Los_Angeles', reducedMotion: 'reduce', permissions: [], acceptDownloads: true,
+  });
+  await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+  const start = performance.now();
+  let page = await openPage(context);
+  try {
+    await page.goto(origin + '/dashboard');
+    await see(page, 'Tamu · Di perangkat ini');
+    console.log(engine.name(), browser.version(), 'first guest ready ms', Math.round(performance.now() - start));
+    await page.keyboard.press('Tab');
+    const focus = await page.evaluate(() => document.activeElement?.tagName);
+    console.log('Keyboard entry', focus);
+    assert.ok(['A', 'INPUT', 'BUTTON'].includes(focus));
+    await by(page, 'link', 'Catat').focus();
+    await page.keyboard.press('Enter');
+    await page.getByLabel('Tanggal catatan').waitFor();
+    await follow(page, 'Hari ini');
+    await page.getByLabel('Cari kota').fill('Jayapura');
+    await page.getByRole('button', { name: /Jayapura/ }).first().click();
+    await see(page, 'menunggu verifikasi');
+    assert.equal(await page.getByText('Berikutnya').count(), 0);
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    if (process.env.PROOF_DIR) await page.screenshot({ path: process.env.PROOF_DIR + '/' + engine.name() + '-held.png', fullPage: true });
+    if (engine === chromium) {
+      await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+      await context.setOffline(true);
+    }
+    await page.getByLabel('Sedang berpuasa').click();
+    await page.waitForFunction(() => document.querySelectorAll('input[type=radio]')[1]?.checked);
+    await page.locator('[aria-busy=false]').waitFor();
+    await follow(page, 'Quran');
+    await page.getByLabel('Cari surah, juz, atau ayat').fill('juz 2');
+    await see(page, 'Edisi ini masih ditahan');
+    await page.getByRole('button', { name: /142/ }).first().waitFor();
+    await page.locator('[name=surah]').fill('2');
+    await page.locator('[name=ayah]').fill('142');
+    await press(page, 'Buka');
+    await see(page, 'Surah 2 · Ayat 142');
+    await press(page, 'Tandai ayat');
+    await see(page, 'Hapus penanda');
+    await follow(page, 'Jurnal');
+    await page.getByLabel('Jurnal pribadi').fill('Synthetic guest note');
+    await page.evaluate(() => {
+      const original = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name !== 'owners') return original.apply(this, args);
+        IDBObjectStore.prototype.put = original;
+        throw new DOMException('Synthetic quota limit', 'QuotaExceededError');
+      };
+    });
+    await press(page, 'Simpan draf');
+    await see(page, 'Penyimpanan tidak tersedia');
+    assert.equal(await page.getByLabel('Jurnal pribadi').inputValue(), 'Synthetic guest note');
+    assert.equal(await page.getByText('Draf tersimpan').count(), 0);
+    await press(page, 'Simpan draf');
+    await see(page, 'Draf tersimpan');
+    await press(page, 'Simpan jurnal');
+    await page.getByText('Draf tersimpan').waitFor({ state: 'hidden' });
+    await page.locator('[aria-busy=false]').waitFor();
+    await press(page, 'English');
+    await see(page, 'Private journal');
+    if (engine === chromium) {
+      await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+      await context.setOffline(true);
+      await page.close();
+      page = await openPage(context);
+      await page.goto(origin + '/reflection');
+    } else {
+      await page.reload();
+    }
+    const journal = page.getByLabel('Private journal');
+    await journal.waitFor();
+    assert.equal(await journal.inputValue(), 'Synthetic guest note');
+    await follow(page, 'Quran');
+    await see(page, 'Surah 2 · Verse 142');
+    await see(page, 'Remove bookmark');
+    await follow(page, 'Today');
+    await see(page, 'Jayapura');
+    assert.equal(await page.getByLabel('Fasting in progress').isChecked(), true);
+    assert.equal(await page.getByLabel('Quran reading').isChecked(), false);
+    await follow(page, 'Goals');
+    await page.getByLabel('Goal name').fill('Synthetic daily target');
+    await press(page, 'Add goal');
+    await press(page, 'Pause');
+    await press(page, 'Resume');
+    await by(page, 'button', 'Pause').waitFor();
+    await press(page, 'Delete');
+    await by(page, 'button', 'Pause').waitFor({ state: 'hidden' });
+    await follow(page, 'Data and account');
+    const exported = await exportData(page, 'Export private data');
+    assert.equal(exported.records.filter(row => row.key.endsWith(':journal')).length, 1);
+    assert.equal(exported.records.find(row => row.key === 'position').value.ayah, 142);
+    assert.equal(exported.records.some(row => row.key.endsWith(':draft')), false);
+    assert.deepEqual(exported.pending, []);
+    await context.setOffline(false);
+    console.log(engine.name(), 'guest export verified', exported.records.length, 'records');
+    if (engine !== chromium) return;
+    const other = await openPage(context);
+    await other.goto(origin + '/reflection');
+    await other.getByLabel('Private journal').fill('Synthetic concurrent draft');
+    await follow(page, 'Journal');
+    await page.getByLabel('Private journal').fill('Synthetic first tab');
+    await press(page, 'Save journal');
+    await page.locator('main[aria-busy=false]').waitFor();
+    await press(other, 'Save journal');
+    await see(other, 'Record changed');
+    assert.equal(await other.getByLabel('Private journal').inputValue(), 'Synthetic concurrent draft');
+    await other.close();
+    await press(page, 'Undo');
+    await page.locator('main[aria-busy=false]').waitFor();
+    assert.equal(await page.getByLabel('Private journal').inputValue(), 'Synthetic guest note');
+    await signIn(page, 0);
+    await follow(page, 'Data dan akun');
+    await press(page, 'Jangan impor');
+    await see(page, 'Data tetap terpisah.');
+    assert.equal((await exportData(page, 'Ekspor data pribadi')).records.length, 0);
+    await press(page, 'Impor catatan tamu');
+    await see(page, 'Account · Synced');
+    await press(page, 'Import guest records');
+    await see(page, 'Imported 0');
+    assert.equal((await exportData(page, 'Export private data')).records.length, exported.records.length);
+    await press(page, 'Sign out');
+    await see(page, 'Guest · On this device');
+    await signIn(page, 1);
+    await follow(page, 'Data dan akun');
+    assert.equal((await exportData(page, 'Ekspor data pribadi')).records.length, 0);
+    await press(page, 'Keluar');
+    await see(page, 'Guest · On this device');
+    const user = identities[0];
+    await page.goto(origin + '/auth#' + new URLSearchParams({ access_token: user.token, refresh_token: user.refresh,
+      expires_in: '3600', token_type: 'bearer', type: 'signup' }));
+    await see(page, 'Account · Synced');
+    await follow(page, 'Journal');
+    assert.equal(await page.getByLabel('Private journal').inputValue(), 'Synthetic guest note');
+    await context.setOffline(true);
+    await page.getByLabel('Private journal').fill('Synthetic queued after update');
+    await press(page, 'Save journal');
+    await see(page, 'Sync pending');
+    upgraded = true;
+    interrupt = true;
+    await context.setOffline(false);
+    await page.evaluate(async () => { const reg = await navigator.serviceWorker.ready; await reg.update(); });
+    await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.ready).waiting));
+    await page.close();
+    page = await openPage(context);
+    await page.goto(origin + '/settings');
+    await see(page, 'Account ·');
+    await page.locator('main[aria-busy=false]').waitFor();
+    await press(page, 'Sync now');
+    await page.locator('main[aria-busy=false]').waitFor();
+    await see(page, 'Account · Synced');
+    const after = await exportData(page, 'Export private data');
+    assert.equal(after.pending.length, 0);
+    assert.equal(after.records.filter(row => row.value?.data?.text === 'Synthetic queued after update').length, 1);
+    assert.ok(replay.length > new Set(replay).size);
+    const keys = await page.evaluate(async () => (await Promise.all((await caches.keys()).map(async key =>
+      (await (await caches.open(key)).keys()).map(request => new URL(request.url).pathname)))).flat());
+    console.log('Public assets in shell', keys.length);
+    assert.ok(keys.length > 2 && keys.every(key =>
+      /^\/(assets\/[\w.-]+\.(js|css|woff2)|index\.html|manifest\.webmanifest|icon-\d+\.svg|pwa-\d+x\d+\.png|favicon\.ico)$/.test(key)));
+    page.once('dialog', dialog => dialog.accept());
+    await press(page, 'Delete account');
+    await see(page, 'Guest · On this device');
+    assert.equal((await db.query('select count(*)::int as n from auth.users where id=$1', [ownerA])).rows[0].n, 0);
+    assert.equal((await db.query('select count(*)::int as n from auth.users where id=$1', [ownerB])).rows[0].n, 1);
+    console.log('J3/J7 SDK + synthetic Auth/PostgREST + PGlite verified, replay safe, shell assets', keys.length);
+  } finally {
+    await browser.close();
+  }
+}
+
+try {
+  await bootstrap(db);
+  await migrate(db);
+  for (const { id, session } of identities) {
+    await db.query('insert into auth.users (id,email) values ($1,$2)', [id, id.slice(-1) + '@example.test']);
+    await db.query('insert into auth.sessions (id,user_id) values ($1,$2)', [session, id]);
+  }
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  origin = 'http://127.0.0.1:' + server.address().port;
+  await measureStartup();
+  await exercise(chromium);
+  await exercise(webkit);
+  assert.deepEqual(errors, []);
+} finally {
+  server.close();
+  await db.close();
+}
