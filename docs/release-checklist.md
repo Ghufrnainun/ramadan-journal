@@ -1,5 +1,7 @@
 # Release Checklist
 
+> Referensi historis. Untuk Teman Ramadhan, ikuti [panduan aktif](VALIDASI.md).
+
 ## Pre-Release Gates (P0)
 
 - [ ] `npm run ci` passes locally.

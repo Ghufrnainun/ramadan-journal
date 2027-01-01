@@ -1,5 +1,7 @@
 # API Documentation: Imsakiyah vs Shalat
 
+> Referensi historis. Untuk Teman Ramadhan, ikuti [panduan aktif](API.md).
+
 This document explains the difference between the two eQuran.id APIs used in this application.
 
 ## 1. Shalat API (`/api/v2/shalat`)
