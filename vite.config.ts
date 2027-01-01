@@ -13,15 +13,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     server: {
-      host: '::',
-      // port: 8080, // Allow dynamic port selection to avoid HMR errors if 8080 is busy
-      proxy: {
-        '/api-muslim': {
-          target: 'https://muslim-api-three.vercel.app',
-          changeOrigin: true,
-          rewrite: (path) => path.replace(/^\/api-muslim/, ''),
-        },
-      },
+      host: '127.0.0.1',
       hmr: {
         overlay: false,
       },
@@ -42,27 +34,13 @@ export default defineConfig(({ mode }) => {
       react(),
       mode === 'development' && componentTagger(),
       VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
-        manifest: {
-          name: 'MyRamadhanku Journal',
-          short_name: 'MyRamadhanku',
-          description: 'Jurnal Ramadan yang tenang dan fokus pada ibadah.',
-          theme_color: '#020617',
-          background_color: '#020617',
-          display: 'standalone',
-          icons: [
-            {
-              src: 'pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-            },
-            {
-              src: 'pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-            },
-          ],
+        strategies: 'injectManifest',
+        srcDir: 'public',
+        filename: 'sw.js',
+        injectRegister: false,
+        manifest: false,
+        injectManifest: {
+          globPatterns: ['index.html', 'manifest.webmanifest', 'assets/**/*.{js,css,woff2}', 'pwa-*.png', 'icon-*.svg', 'favicon.ico'],
         },
       }),
     ].filter(Boolean),

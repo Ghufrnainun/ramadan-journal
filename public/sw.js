@@ -1,166 +1,48 @@
-// Bump cache version to ensure clients pick up the latest frontend bundle.
-const STATIC_CACHE_NAME = 'myramadhanku-static-v3';
-const RUNTIME_CACHE_NAME = 'myramadhanku-runtime-v3';
-const OFFLINE_URL = '/offline.html';
-const MAX_RUNTIME_ENTRIES = 40;
+// The build injects only public, immutable shell assets and index.html.
+const manifest = self.__WB_MANIFEST;
+const assets = new Set(manifest.map(entry => new URL(entry.url, self.registration.scope).href));
+const index = new URL('index.html', self.registration.scope).href;
+const prefix = 'teman-ramadhan-shell-';
+const version = crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(manifest)))
+  .then(bytes => prefix + Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join(''));
 
-const PRECACHE_ASSETS = [
-  '/',
-  '/index.html',
-  '/manifest.webmanifest',
-  '/favicon.ico',
-  '/icon-192.svg',
-  '/icon-512.svg',
-  OFFLINE_URL,
-];
+self.addEventListener('install', event => {
+  // A failed update must leave the previous, complete shell available.
+  event.waitUntil((async () => {
+    const cache = await caches.open(await version);
+    await Promise.all([...assets].map(async url => {
+      const response = await fetch(url, { cache: 'reload', credentials: 'omit', redirect: 'error' });
+      if (!response.ok || /no-store|private/i.test(response.headers.get('cache-control') ?? '')) {
+        throw new Error('uncacheable shell response');
+      }
+      await cache.put(url, response);
+    }));
+  })());
+});
 
-const CACHEABLE_DESTINATIONS = new Set(['script', 'style', 'font', 'image']);
-
-const isCacheableRequest = (request, requestUrl) => {
-  if (request.method !== 'GET') return false;
-  if (requestUrl.origin !== location.origin) return false;
-  if (request.cache === 'no-store') return false;
-  return CACHEABLE_DESTINATIONS.has(request.destination);
-};
-
-const trimRuntimeCache = async () => {
-  const cache = await caches.open(RUNTIME_CACHE_NAME);
-  const keys = await cache.keys();
-
-  if (keys.length <= MAX_RUNTIME_ENTRIES) return;
-
-  const staleEntries = keys.slice(0, keys.length - MAX_RUNTIME_ENTRIES);
-  await Promise.all(staleEntries.map((entry) => cache.delete(entry)));
-};
-
-// --- Push Notification via Service Worker ---
-// Map of scheduled timer IDs keyed by reminder id to avoid duplicates.
-const scheduledTimers = new Map();
-
-self.addEventListener('message', (event) => {
-  const { type, reminders } = event.data || {};
-
-  if (type === 'SCHEDULE_REMINDERS' && Array.isArray(reminders)) {
-    // Clear previous timers
-    for (const timerId of scheduledTimers.values()) {
-      clearTimeout(timerId);
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const current = await version;
+    for (const key of await caches.keys()) {
+      if (key !== current && (key.startsWith(prefix) || /^myramadhanku-(static|runtime)-/.test(key)
+        || key === 'workbox-precache-v2-' + self.registration.scope)) await caches.delete(key);
     }
-    scheduledTimers.clear();
-
-    reminders.forEach((reminder) => {
-      const delayMs = reminder.minutesLeft * 60 * 1000;
-      if (delayMs < 0 || delayMs > 65 * 60 * 1000) return; // only schedule within ~65 min
-
-      const timerId = setTimeout(() => {
-        self.registration.showNotification('MyRamadhanku', {
-          body: reminder.body,
-          icon: '/icon-192.svg',
-          badge: '/icon-192.svg',
-          tag: `reminder-${reminder.id}`,
-          renotify: true,
-          data: { url: '/' },
-        });
-        scheduledTimers.delete(reminder.id);
-      }, delayMs);
-
-      scheduledTimers.set(reminder.id, timerId);
-    });
-  }
+    await self.clients.claim();
+  })());
 });
 
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const url = event.notification.data?.url || '/';
-  event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      for (const client of clientList) {
-        if (client.url.includes(self.location.origin) && 'focus' in client) {
-          return client.focus();
-        }
-      }
-      return clients.openWindow(url);
-    })
-  );
-});
-// --- End Push Notification ---
+const pages = new Set(['/', '/dashboard', '/quran', '/bookmarks', '/tracker', '/reflection',
+  '/settings', '/auth', '/goals', '/calendar', '/stats', '/onboarding', '/demo']);
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(STATIC_CACHE_NAME).then((cache) => cache.addAll(PRECACHE_ASSETS))
-  );
-  self.skipWaiting();
-});
-
-self.addEventListener('activate', (event) => {
-  const validCaches = new Set([STATIC_CACHE_NAME, RUNTIME_CACHE_NAME]);
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys.map((key) => (validCaches.has(key) ? null : caches.delete(key)))
-      )
-    )
-  );
-  self.clients.claim();
-});
-
-self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-
-  const requestUrl = new URL(event.request.url);
-
-  if (requestUrl.origin === location.origin && event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response.ok) {
-            const responseClone = response.clone();
-            caches
-              .open(STATIC_CACHE_NAME)
-              .then((cache) => cache.put('/index.html', responseClone));
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cachedApp = await caches.match('/index.html');
-          return cachedApp || caches.match(OFFLINE_URL);
-        })
-    );
-    return;
-  }
-
-  if (!isCacheableRequest(event.request, requestUrl)) {
-    return;
-  }
-
-  event.respondWith(
-    caches.open(RUNTIME_CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(event.request);
-
-      if (cached) {
-        event.waitUntil(
-          fetch(event.request)
-            .then((response) => {
-              if (!response.ok) return;
-              const responseClone = response.clone();
-              return cache.put(event.request, responseClone).then(trimRuntimeCache);
-            })
-            .catch(() => undefined)
-        );
-        return cached;
-      }
-
-      try {
-        const response = await fetch(event.request);
-        if (response.ok) {
-          const responseClone = response.clone();
-          event.waitUntil(
-            cache.put(event.request, responseClone).then(trimRuntimeCache)
-          );
-        }
-        return response;
-      } catch {
-        return cached || caches.match(OFFLINE_URL);
-      }
-    })
-  );
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || request.cache === 'no-store' || url.origin !== self.location.origin ||
+      request.headers.has('authorization')) return;
+  const navigate = request.mode === 'navigate' && pages.has(url.pathname);
+  if (!navigate && !assets.has(url.href)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(await version);
+    return await cache.match(navigate ? index : url.href) || fetch(request);
+  })());
 });
