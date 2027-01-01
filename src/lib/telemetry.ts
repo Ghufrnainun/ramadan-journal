@@ -26,7 +26,7 @@ function readBuffer(): TelemetryEvent[] {
   }
 }
 
-function writeBuffer(events: TelemetryEvent[]) {
+function writeBuffer(events: Pick<TelemetryEvent, 'type' | 'level' | 'timestamp'>[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(events.slice(-MAX_EVENTS)));
   } catch {
@@ -35,13 +35,11 @@ function writeBuffer(events: TelemetryEvent[]) {
 }
 
 export function trackClientEvent(event: TelemetryEvent) {
-  const current = readBuffer();
-  current.push(event);
-  writeBuffer(current);
-
-  if (import.meta.env.VITE_TELEMETRY_DEBUG === 'true') {
-    console.error('[telemetry]', event.type, event.message, event);
-  }
+  const current = [...readBuffer(), event].filter(item =>
+    item && ['window_error', 'boot_error', 'unhandled_rejection'].includes(item.type) &&
+    ['error', 'warn', 'info'].includes(item.level) && typeof item.timestamp === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(item.timestamp));
+  writeBuffer(current.map(({ type, level, timestamp }) => ({ type, level, timestamp })));
 }
 
 export function setupGlobalErrorTelemetry() {

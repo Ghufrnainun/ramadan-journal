@@ -29,16 +29,11 @@ export function debugAuth(label: string, payload: DebugPayload): void {
   console.log('route:', payload.route);
   console.log('auth:', payload.authState);
   console.log('appState:', payload.appState);
-  console.log('user:', payload.userId ?? '(none)');
   console.log('source:', payload.source);
-  console.log('setup:', payload.setupCompletedAt ?? '(null)');
-  if (payload.extra) {
-    console.log('extra:', payload.extra);
-  }
   console.groupEnd();
 }
 
-export function debugAuthSimple(message: string, ...args: unknown[]): void {
+export function debugAuthSimple(message: string, ..._args: unknown[]): void {
   if (!DEBUG_ENABLED) return;
-  console.log(`%c[AUTH DEBUG] ${message}`, 'color: #f59e0b;', ...args);
+  console.log(`%c[AUTH DEBUG] ${message}`, 'color: #f59e0b;');
 }
