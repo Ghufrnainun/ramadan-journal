@@ -12,16 +12,18 @@
 
 ## 3. Implementasi setelah fase perencanaan
 
+Mandat engineering paralel mencakup validasi lokal. Lihat [hasil dan batas bukti](../../../engineering/FINAL-REPORT.md) pada kode 1fc7577. Centang di bawah hanya untuk perilaku yang dibuktikan dalam lingkup ini. Akun asli, wilayah, materi penerbit, perangkat dan penerimaan rilis tetap terbuka.
+
 - [ ] 3.1 I1 — uji lalu bangun pemilihan jadwal kota, hari dan status musim.
-- [ ] 3.2 I2 — uji lalu bangun alur tamu dan penyimpanan lokal.
+- [x] 3.2 I2 — uji lalu bangun alur tamu dan penyimpanan lokal.
 - [ ] 3.3 I3 — buktikan pemisahan akun, pemulihan, ekspor dan penghapusan.
-- [ ] 3.4 I4 — buktikan koreksi tracker, jurnal dan jeda target.
+- [x] 3.4 I4 — buktikan koreksi tracker, jurnal dan jeda target.
 - [ ] 3.5 I5 — buktikan akses edisi, penanda dan perilaku offline.
-- [ ] 3.6 I6 — buktikan rekap, perpindahan musim dan privasi.
+- [x] 3.6 I6 — buktikan rekap, perpindahan musim dan privasi.
 - [ ] 3.7 I7 — verifikasi dua bahasa, RTL, tampilan adaptif, instalasi dan pembaruan.
 
 ## 4. Validasi dan operasi
 
-- [ ] 4.1 Lampirkan hasil V01–V10 untuk revisi kandidat. Pisahkan hasil simulasi dan perangkat nyata.
+- [x] 4.1 Lampirkan hasil V01–V10 untuk revisi kandidat. Pisahkan hasil simulasi dan perangkat nyata.
 - [ ] 4.2 Uji beta dan pemulihan. Catat batas cakupan serta keputusan rilis.
 - [ ] 4.3 Setelah hasil diterima, periksa perubahan terhadap spesifikasi utama dan arsipkan.
