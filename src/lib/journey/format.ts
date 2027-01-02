@@ -16,6 +16,9 @@ export function formatFor(lang: Lang) {
     error: (error: unknown) => {
       const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
       if (error instanceof Error && error.message === 'busy') return lang === 'id' ? 'Masih menyimpan. Coba lagi.' : 'Still saving. Please retry.';
+      if (code === 'logout-failed') return lang === 'id'
+        ? 'Gagal keluar. Akun masih aktif. Periksa koneksi dan coba lagi.'
+        : 'Sign-out failed. Your account is still active. Check the connection and retry.';
       if (code === 'session' || code === 'inactive') return lang === 'id'
         ? 'Masuk kembali ke akun yang sama.' : 'Sign back in to the same account.';
       if (code === 'stale' || (error instanceof Error && error.message === 'conflict')) return lang === 'id'

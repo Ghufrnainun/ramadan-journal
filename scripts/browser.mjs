@@ -18,6 +18,8 @@ const identities = [ownerA, ownerB].map((id, i) => ({
 const anon = randomUUID();
 let upgraded = false;
 let interrupt = false;
+let rejectLogout = false;
+let expired = false;
 const replay = [];
 const errors = [];
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png',
@@ -36,9 +38,10 @@ const server = createServer(async (req, res) => {
     if (path.startsWith('/auth/') || path.startsWith('/rest/')) {
       const identity = identities.find(user => 'Bearer ' + user.token === req.headers.authorization);
       if (!identity || req.headers.apikey !== anon) return json({ message: 'unauthorized' }, 401);
+      if (path === '/auth/v1/user' && expired) return json({ message: 'expired' }, 401);
       if (path === '/auth/v1/user') return json({ id: identity.id, aud: 'authenticated',
         role: 'authenticated', app_metadata: { provider: 'google' }, user_metadata: {} });
-      if (path === '/auth/v1/logout') return json({});
+      if (path === '/auth/v1/logout') return rejectLogout ? json({ message: 'unavailable' }, 503) : json({});
       if (req.method !== 'POST') return json({}, 405);
       let raw = '';
       for await (const chunk of req) raw += chunk;
@@ -288,11 +291,22 @@ async function exercise(engine) {
     await press(page, 'Import guest records');
     await see(page, 'Imported 0');
     assert.equal((await exportData(page, 'Export private data')).records.length, exported.records.length);
+    rejectLogout = true;
+    await press(page, 'Sign out');
+    await see(page, 'Sign-out failed. Your account is still active.');
+    await see(page, 'Account ·');
+    rejectLogout = false;
     await press(page, 'Sign out');
     await see(page, 'Guest · On this device');
     await signIn(page, 1);
     await follow(page, 'Data dan akun');
     assert.equal((await exportData(page, 'Ekspor data pribadi')).records.length, 0);
+    expired = true;
+    await press(page, 'Sinkronkan');
+    await see(page, 'Guest · On this device');
+    expired = false;
+    await signIn(page, 1);
+    await follow(page, 'Data dan akun');
     await press(page, 'Keluar');
     await see(page, 'Guest · On this device');
     const user = identities[0];

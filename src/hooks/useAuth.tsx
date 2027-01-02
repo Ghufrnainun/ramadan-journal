@@ -39,6 +39,7 @@ const initialAuth = { user: null, session: null, isLoading: true, privateStore: 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [auth, setAuth] = useState<Omit<AuthContextType, 'signOut'>>(initialAuth);
   const current = useRef<OwnerBinding | null>(null);
+  const version = useRef(0);
 
   const adopt = useCallback((session: Session | null) => {
     const user = session?.user ?? null;
@@ -50,12 +51,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         owner: userId ? { kind: 'account', userId } : { kind: 'guest' },
         remote,
         canAccess: () => access.active,
+        onSessionRejected: () => {
+          if (current.current?.store === store && current.current.active) {
+            version.current += 1;
+            adopt(null);
+          }
+        },
         afterAccountDeletion: userId ? async () => {
           try {
             clearOwnerLegacyLocal(userId);
           } finally {
             // An old request completing after a switch must leave the new owner signed in.
             if (current.current?.store === store) {
+              version.current += 1;
               adopt(null);
               await client?.auth.signOut({ scope: 'local' });
             }
@@ -74,10 +82,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     let mounted = true;
-    let version = 0;
     function apply(session: Session | null) {
       if (!mounted) return;
-      if (!session) {
+      if (!session?.user?.id) {
         adopt(null);
         return;
       }
@@ -85,23 +92,23 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         current.current.active = false;
         setAuth(initialAuth);
       }
-      const request = version;
+      const request = version.current;
       void verifiedSession(session).then(verified => {
-        if (mounted && request === version) adopt(verified);
+        if (mounted && request === version.current) adopt(verified);
       });
     }
 
     const subscription = client?.auth.onAuthStateChange((_event, session) => {
-      version += 1;
+      version.current += 1;
       apply(session);
     }).data.subscription;
 
-    const initialVersion = version;
+    const initialVersion = version.current;
     if (client) {
       void client.auth.getSession().then(({ data: { session } }) => {
-        if (version === initialVersion) apply(session);
+        if (version.current === initialVersion) apply(session);
       }).catch(() => {
-        if (version === initialVersion) apply(null);
+        if (version.current === initialVersion) apply(null);
       });
     } else {
       apply(null);
@@ -160,16 +167,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const signOut = async () => {
     const binding = current.current;
+    version.current += 1;
     if (binding) binding.active = false;
     try {
       const result = await client?.auth.signOut({ scope: 'local' });
       if (result?.error) throw result.error;
       if (current.current === binding) adopt(null);
-    } catch (error) {
-      const session = await client?.auth.getSession();
-      const verified = await verifiedSession(session?.data.session ?? null);
-      if (current.current === binding) adopt(verified);
-      throw error;
+    } catch {
+      // A failed local sign-out may leave the SDK session intact.
+      if (binding && current.current === binding) binding.active = true;
+      throw Object.assign(new Error('logout-failed'), { code: 'logout-failed' });
     }
   };
 
