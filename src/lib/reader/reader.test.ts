@@ -337,3 +337,28 @@ it('returns a bounded failure when the edition request ignores abort', async () 
     vi.useRealTimers();
   }
 });
+
+it.each(['timeout', 'cancelled'] as const)('returns %s while an approved offline chapter remains unreadable', async reason => {
+  const fixture = await approvedFixture();
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const loadSurah = vi.fn(() => new Promise<unknown>(() => {}));
+    const service = createReaderService({
+      fetch: async () => { throw new TypeError('offline'); },
+      arabicApproval: fixture.arabicApproval, subtle: webcrypto.subtle as SubtleCrypto,
+      verifiedArabicPackage: { revision: checks.revision, distributionEvidence: 'Synthetic offline rights', loadSurah },
+    });
+    const result = vi.fn();
+    void service.loadPassage(base, controller.signal).then(result);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(loadSurah).toHaveBeenCalledWith(2);
+    if (reason === 'cancelled') controller.abort();
+    await vi.advanceTimersByTimeAsync(reason === 'timeout' ? 8_001 : 0);
+    expect(result).toHaveBeenCalledWith(expect.objectContaining({
+      position: base, arabic: { status: 'unavailable', reason },
+    }));
+  } finally {
+    vi.useRealTimers();
+  }
+});

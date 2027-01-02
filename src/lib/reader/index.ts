@@ -196,10 +196,15 @@ export function createReaderService({
     const transient = ['network', 'timeout', 'rate-limited'].includes(result.reason) ||
       (result.reason === 'http' && result.httpStatus !== undefined && result.httpStatus >= 500);
     if (offline && !signal?.aborted && transient) {
+      const deadline = requestDeadline(signal);
       try {
-        return await extract(await offline.loadSurah(surah), true);
+        const body = await deadline.wait(offline.loadSurah(surah));
+        if (deadline.signal.aborted) return unavailable(signal?.aborted ? 'cancelled' : 'timeout');
+        return await extract(body, true);
       } catch {
         return result;
+      } finally {
+        deadline.close();
       }
     }
     return result;
