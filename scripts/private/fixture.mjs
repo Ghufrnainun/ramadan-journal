@@ -8,7 +8,7 @@ const migrations = new URL('../../supabase/migrations/', import.meta.url);
 export const files = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
 export const latest = '20270101000100_private_records.sql';
 
-export async function bootstrap(database) {
+export async function bootstrap(database, { legacyApiGrants = false } = {}) {
   await database.exec(`
     create role anon nologin;
     create role authenticated nologin;
@@ -24,6 +24,10 @@ export async function bootstrap(database) {
     $$;
     grant execute on function auth.uid(), auth.jwt() to anon, authenticated;
   `);
+  // Model existing grants before migrators apply explicit changes to access.
+  if (legacyApiGrants) {
+    await database.exec('alter default privileges in schema public grant select, insert, update, delete on tables to anon, authenticated');
+  }
 }
 
 export async function migrate(database, names = files) {
