@@ -12,7 +12,7 @@
 
 ## 3. Implementasi setelah fase perencanaan
 
-Mandat engineering paralel mencakup validasi lokal. Lihat [hasil dan batas bukti](../../../engineering/FINAL-REPORT.md) pada kode 1fc7577. Centang di bawah hanya untuk perilaku yang dibuktikan dalam lingkup ini. Akun asli, wilayah, materi penerbit, perangkat dan penerimaan rilis tetap terbuka.
+Mandat engineering paralel mencakup validasi lokal. Lihat [hasil dan batas bukti](../../../engineering/FINAL-REPORT.md) pada kode `f038f1a`. Centang di bawah hanya untuk perilaku yang dibuktikan dalam lingkup ini. Akun asli, wilayah, materi penerbit, perangkat dan penerimaan rilis tetap terbuka.
 
 - [ ] 3.1 I1 — uji lalu bangun pemilihan jadwal kota, hari dan status musim.
 - [x] 3.2 I2 — uji lalu bangun alur tamu dan penyimpanan lokal.

@@ -2,6 +2,10 @@
 
 Branch feat/teman-ramadhan-engineering dari origin/feat/teman-ramadhan-planning 4161a23907d4a658f6b8606252adc4833a843c49. Worktree D:/VsCode/ramadan-engineering terpisah. Di workspace awal ada perubahan bun.lockb, package*.json, dokumen API, keputusan K10–13, indeks, validasi, OpenSpec, desain dan state lokal. Dibaca sebagai acuan, tidak disertakan. Fase 01 dan K09 tetap berlaku. Tanpa aktivasi wilayah, materi bersyarat, produksi atau migrasi pengguna.
 
+Status terkini ada di [lanjutan verifikasi](#lanjutan-dari-46e5562) dan [laporan](FINAL-REPORT.md). Tabel awal dan serah terima pertama dipertahankan sebagai riwayat.
+
+## Pembagian awal
+
 | ID | K / I / V | Perilaku | Pemilik dan file | Status | Bukti dan langkah |
 |---|---|---|---|---|---|
 | Waktu | K11–12 I1 V01–02 | Tolak hari atau kota salah, bedakan estimasi | A src/lib/time/ dan tes | IN_PROGRESS | Uji sebelum pemasangan |
@@ -22,7 +26,7 @@ Baseline npm ci terisolasi, OpenSpec strict revisi kerja valid. Lanjutkan pemeri
 - 0dc4017 alat uji lokal, 3716dcb koreksi lint pemanggil lama. PostgreSQL 19 PGlite dan IndexedDB sintetis terbuka, Chromium dan WebKit berjalan. Model utama tetap. A dan B Sol high, C Luna max diminta, ketiganya dilanjutkan setelah interupsi. Kepemilikan B diperluas ke migrasi 20260207032955 untuk kegagalan 42P07 pada database kosong.
 - I1 TESTED domain A. I2 TESTED tamu lewat IndexedDB simulasi. I3 IN_PROGRESS, pemangkasan 550 menjadi 500 direproduksi. I4/I6 TESTED domain dan penerimaan awal. I7 IN_PROGRESS, worker menolak no-store pada harness lokal, login dan telemetri diuji terarah. I5 IN_PROGRESS. Lanjutkan integrasi route aplikasi, J1–7 browser/database dan audit.
 
-## Serah terima verifikasi
+## Serah terima pertama pada 46e5562
 
 Revisi kode `1fc75776898f23c4aa85758360e4c598bf232ecb` pada `feat/teman-ramadhan-engineering`. Seluruh agen telah menyerahkan hasil. C uji independen menulis acceptance, C audit independen memeriksa tanpa menulis. Utama mengambil alih setelah serah terima dan memeriksa integrasi. Bukti di [laporan](FINAL-REPORT.md) dan [panduan pemanggil](UI-INTEGRATION.md) menggantikan status awal di atas.
 
@@ -38,3 +42,23 @@ Revisi kode `1fc75776898f23c4aa85758360e4c598bf232ecb` pada `feat/teman-ramadhan
 | J7 | I3 I7 V10 | Pemulihan | B dan utama · scripts/private/verify.mjs | VERIFIED | Backup lokal, replay sintetis 503 mutasi, 502 baris cocok. Retensi dan PITR produksi OUT_OF_SCOPE. |
 
 `npm run ci` lokal 111/111 dalam 22 file, 0 advisori npm, tsc aplikasi dan tooling, Deno 2/2, worker, PostgreSQL, dua klien, browser dan OpenSpec strict lulus. Detail pengukuran, batas dan perintah ada di laporan. Pemeriksaan ulang dari sesi baru dimulai dengan `git status -sb`, `git rev-parse HEAD`, `git ls-remote origin refs/heads/feat/teman-ramadhan-engineering` dan perbandingan basis. Jangan ulang push yang sudah cocok. Lihat hasil Git terakhir pada laporan penutup sesi. Untuk melanjutkan cakupan eksternal diperlukan bukti wilayah, keputusan konten, perangkat dan otorisasi akun/lingkungan yang sesuai. Fase desain dan K09 tetap tertahan.
+
+## Lanjutan dari 46e5562
+
+Basis lokal dan remote sebelumnya sama persis pada 46e556237fd055e4c59560b01e7c166b2fef1b51. Worktree engineering bersih saat masuk, tanpa perubahan basis atau penyalinan file dari worktree perencanaan. A, B, C dan reviewer independen kembali lewat sesi native yang sama. Model utama tetap.
+
+| ID | Perilaku dan pemilik | Bukti lokal pada diff lanjutan |
+|---|---|---|
+| I1, I5 | A dan utama · waktu, pembaca, komponen pemanggil | TESTED · 3423ed6, 7986f3b, bd0a7f9. Sepuluh kegagalan domain dan lima kegagalan komponen sebelumnya. Cek umur cache, ordinal, pembatalan, edisi berubah dan layanan pengganti. Layanan bersyarat tetap tidak aktif. |
+| I2, I3 | B dan utama · penyimpanan, sesi, konflik | TESTED · 469098d, 58bbdae, e6a999c. 101 tes lintas domain, penyimpanan, SDK dan penerimaan lulus. Dua klien 501 target, 64 replay, antrean akhir kosong. Reviewer mengulang 96 tes. Galat logout 503 dan sesi ditolak 401 teruji lewat browser lokal. |
+| I4, I7 | C dan utama · jurnal serta worker | TESTED · 9c5359b, cb0ff1c. Repro tanggal berganti pada 00.01 Jayapura dan respons HTML 200 untuk skrip. Sesudah perbaikan ekspor tetap mencatat hari semula, worker menolak pembaruan rusak. Browser Chromium dan WebKit lokal lulus. |
+| I4 · J1 | C dan utama · jurnal dan urungkan | VERIFIED · bb21de8, 6bac5fe. Dua kegagalan lama ditutup. Delapan tes koreksi lulus, termasuk hapus lokal dan versi berbeda dengan isi sama. Dua tab Chromium mempertahankan draf baru dan jurnal lama saat tab usang mencoba menyimpan. |
+| I5, I6 · J5–6 | Utama · edisi Arab, penanda dan arsip | TESTED · b1dd8e8, b213a14. Pemeriksaan edisi penuh di memori lulus untuk 114 surah, 6.236 ayat dan 30 juz. Kredit penanda terjemahan dan revisi terakhir musim teruji. Aktivasi NEEDS_DECISION. |
+| I1, I5, I7 · J2, J5 | A dan utama · jadwal, musim, transport dan pembaca | TESTED · c0c8949, cc698a1. Satu permintaan untuk 64 pembaca dengan label berbeda. Empat kegagalan terkait kedaluwarsa dan transport macet ditutup. 88 tes terarah lulus. |
+| I2, I4 · J1 | Utama · pembacaan sesi | VERIFIED · 2948622. Satu transaksi menggantikan tujuh per pemuatan. Asal baru setelah penghapusan menolak suntingan dari ruang lama. |
+| I3, I7 · J3–4, J7 | B dan utama · migrasi checklist, RPC, pengaturan dan uji akses | VERIFIED lokal · 3914ba4, d6180c3. RLS PostgreSQL untuk 18 tabel. Reviewer mengulang 14 tes dan reproduksi lintas pemilik. Penghapusan tertahan dengan 23503 sampai relasi lama diperbaiki. Ekspor tetap tersedia. |
+| I2, I7 · J1, J7 | Utama · scripts/browser.mjs | VERIFIED lokal · 2b5c8de, f038f1a. Chromium menolak pembaruan rusak, menerima versi sehat dan memulihkan draf saat proses baru dimulai offline. Chromium dan WebKit membuka ulang tab offline dan mengekspor enam entri. Instalasi di perangkat fisik BLOCKED. |
+
+Revisi kode `f038f1a2ec1d6b2d3c59239314f031f1c15cb690`. Integrasi lokal lulus 162 tes di 26 file, lint, validasi konfigurasi, pemeriksaan akses PostgreSQL dan build. Pengujian browser memakai server loopback, profil sementara dan akun sintetis. A dan C sudah menyerahkan hasil. Sesi B terhenti setelah mengirim hasil pengujian. Utama mengambil alih, memeriksa diff dan menguji ulang. Tidak ada penulis aktif.
+
+Untuk melanjutkan, cocokkan HEAD, status dan SHA remote seperti pada serah terima pertama. Lihat [laporan](FINAL-REPORT.md) untuk perintah verifikasi, bukti dan langkah pemulihan serta [panduan UI](UI-INTEGRATION.md) untuk kontrak pemanggil. SHA dokumentasi, hasil pemeriksaan akhir, push dan CI dicatat di balasan penutup agar tidak membuat siklus commit. Cakupan tersisa menunggu bukti wilayah dan izin edisi, akses OAuth dan backup yang sah, perangkat fisik serta desain. Tidak ada aktivasi otomatis.
