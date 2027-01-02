@@ -158,7 +158,8 @@ export function isArabicEdition(value: unknown) {
 export function parseArabicChapter(input: unknown, index: ReaderIndex, number: number) {
   const chapter = record(input);
   const expected = index.surahs[number - 1];
-  if (!expected || !chapter || chapter.number !== expected.number || chapter.numberOfAyahs !== expected.count ||
+  if (!expected || !chapter || chapter.number !== expected.number ||
+    (chapter.numberOfAyahs !== undefined && chapter.numberOfAyahs !== expected.count) ||
     !Array.isArray(chapter.ayahs) || chapter.ayahs.length !== expected.count) return null;
   const verses: (VerseReference & { text: string })[] = [];
   for (const [offset, value] of chapter.ayahs.entries()) {

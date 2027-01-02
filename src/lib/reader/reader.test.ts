@@ -313,3 +313,13 @@ it('withholds an unversioned verse response if the provider changes the selected
   expect(passage).toMatchObject({ position, translation: { status: 'held', reason: 'edition-changed' } });
   expect(passage.translation).not.toHaveProperty('text');
 });
+
+it('checks the full edition against metadata when chapter totals appear only in the metadata', async () => {
+  const { meta, snapshot } = fixtures();
+  const chapters = snapshot.data.surahs.map(({ number, ayahs }) => ({ number, ayahs }));
+  const edition = { code: 200, data: { ...snapshot.data, surahs: chapters } };
+  const verify = () => verifyArabicEdition(meta, edition, webcrypto.subtle as SubtleCrypto);
+  expect(await verify()).toMatchObject({ status: 'verified' });
+  chapters[0].ayahs.pop();
+  expect(await verify()).toEqual({ status: 'invalid' });
+});
