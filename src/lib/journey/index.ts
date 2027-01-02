@@ -1,3 +1,4 @@
+import { isLocalDay } from '@/lib/time/date';
 import type { PrivateEdit, PrivateRecord, PrivateStore } from '@/lib/private';
 
 export type Period = {
@@ -99,13 +100,11 @@ export function createJourney(store: Store) {
     await commit(changes, origin);
   }
 
-  function entries(records: PrivateRecord<unknown>[]) {
-    return records.filter(row => row.key.startsWith('day:')).map(row => {
-      const item = row.value as Item;
-      validateItem(item);
-      requireValid(row.key === entryKey(item.date, item.kind));
-      return item;
-    });
+  function entry(row: PrivateRecord<unknown>) {
+    const item = row.value as Item;
+    validateItem(item);
+    requireValid(row.key === entryKey(item.date, item.kind));
+    return item;
   }
 
   function targets(records: PrivateRecord<unknown>[], seasonId: string | null) {
@@ -119,7 +118,15 @@ export function createJourney(store: Store) {
   }
 
   function history(records: PrivateRecord<unknown>[]) {
-    return [...new Set(entries(records).map(row => row.date))].sort().reverse();
+    // Index dates without decoding unrelated private entries. Validate each item when opened.
+    const dates = new Set<string>();
+    for (const { key } of records) {
+      if (!key.startsWith('day:')) continue;
+      const date = key.slice(4, 14);
+      requireValid(isLocalDay(date) && key[14] === ':');
+      dates.add(date);
+    }
+    return [...dates].sort().reverse();
   }
 
   return {
@@ -136,7 +143,7 @@ export function createJourney(store: Store) {
       const dates = history(records);
       for (const row of records) {
         if (!row.key.startsWith('day:' + day.date + ':')) continue;
-        const { kind, data } = row.value as Item;
+        const { kind, data } = entry(row);
         Object.assign(values, { [kind]: data });
         versions[kind] = row.version;
       }
@@ -144,7 +151,7 @@ export function createJourney(store: Store) {
     },
     async getDay(day: Day): Promise<Partial<Entries>> {
       validateDay(day);
-      const rows = entries(await store.list('day:' + day.date + ':'));
+      const rows = (await store.list('day:' + day.date + ':')).map(entry);
       return Object.fromEntries(rows.map(row => [row.kind, row.data]));
     },
     save<K extends Kind>(day: Day, kind: K, data: Entries[K], expectedVersion?: number | null, origin?: string) {
@@ -186,8 +193,13 @@ export function createJourney(store: Store) {
       const days = 1 + (Date.parse(period.end) - Date.parse(period.start)) / 86400000;
       requireValid(days === 29 || days === 30);
       const records = await store.list();
-      const rows = entries(records).filter(row => row.seasonId === period.id &&
-        row.date >= period.start && row.date <= period.end);
+      const inRange = (date: string) => date >= period.start && date <= period.end;
+      const rows = records.filter(({ key, value }) => {
+        if (!key.startsWith('day:') || !inRange(key.slice(4, 14))) return false;
+        const seasonId = (value as Partial<Day> | null)?.seasonId;
+        requireValid(seasonId === null || (typeof seasonId === 'string' && idPattern.test(seasonId)));
+        return seasonId === period.id;
+      }).map(entry);
       const count = (kind: Kind) => rows.filter(row => row.kind === kind).length;
       const fasts = (state: Fasting['state']) => rows.filter(row =>
         row.kind === 'fasting' && typeof row.data === 'object' && 'state' in row.data && row.data.state === state).length;
@@ -195,7 +207,7 @@ export function createJourney(store: Store) {
         days, completed: fasts('completed'), ongoing: fasts('ongoing'), notFasting: fasts('not-fasting'),
         prayers: prayers.reduce((total, name) => total + count(name), 0),
         tarawih: count('tarawih'), tadarus: count('tadarus'), charity: count('charity'),
-        journals: count('journal'), goals: targets(records, period.id).length,
+        journals: count('journal'), goals: targets(records, period.id).filter(goal => inRange(goal.date)).length,
       };
     },
     async history() {
