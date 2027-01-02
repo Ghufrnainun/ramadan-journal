@@ -121,39 +121,68 @@ export function JournalEditor({ journey, day, entries, lang, run, versions, onBe
   </div>;
 }
 
-export function Goals({ journey, day, lang, run, goals }: Omit<Props, 'entries'> & {
-  goals: Awaited<ReturnType<Journey['goals']>>;
+type SavedGoal = Awaited<ReturnType<Journey['goals']>>[number];
+
+export function Goals({ journey, day, lang, run, goals, versions }: Omit<TrackerProps, 'entries'> & {
+  goals: SavedGoal[];
 }) {
   const id = lang === 'id';
+  const [editing, setEditing] = useState(new Map<string, SavedGoal & { formVersion: number }>());
+  // Keep the original form mounted if a peer pauses, edits or removes its target.
+  const visible = new Map(goals.map(goal => [goal.id, goal]));
+  for (const [key, goal] of editing) if (!visible.has(key)) visible.set(key, goal);
+  function finish(goal: SavedGoal) {
+    setEditing(current => {
+      const next = new Map(current);
+      next.delete(goal.id);
+      return next;
+    });
+  }
   return <div className="space-y-4">
-    {[...goals, null].map(goal => <form className="space-y-2" key={goal ? JSON.stringify(goal) : 'new'}
-      onSubmit={async e => {
-        e.preventDefault();
-        const form = e.currentTarget;
-        const fields = new FormData(form);
-        const ok = await run(() => journey.setGoal(goal ?? day, goal?.id ?? crypto.randomUUID(), {
-          title: String(fields.get('title')).trim(), target: Number(fields.get('target')), paused: goal?.paused ?? false,
-        }));
-        if (ok && !goal) form.reset();
-      }}>
-      <label className="block">{id ? 'Nama target' : 'Goal name'}
-        <Input name="title" required defaultValue={goal?.title} />
-      </label>
-      <label className="block">{id ? 'Jumlah' : 'Amount'}
-        <Input name="target" type="number" required min={1} step={1} defaultValue={goal?.target ?? 1} />
-      </label>
-      <div className="flex flex-wrap gap-2">
-        <Button>{goal ? (id ? 'Ubah' : 'Update') : (id ? 'Tambah target' : 'Add goal')}</Button>
-        {goal && <>
-          <Button type="button" variant="outline" onClick={() => run(() =>
-            journey.setGoal(goal, goal.id, { ...goal, paused: !goal.paused }))}>
-            {goal.paused ? (id ? 'Lanjutkan' : 'Resume') : (id ? 'Jeda' : 'Pause')}
-          </Button>
-          <Button type="button" variant="outline" onClick={() => run(() => journey.removeGoal(goal.seasonId, goal.id))}>
-            {id ? 'Hapus' : 'Delete'}
-          </Button>
-        </>}
-      </div>
-    </form>)}
+    {[...visible.values(), null].map(goal => {
+      const draft = goal && editing.get(goal.id);
+      const base = draft ?? goal;
+      return <form className="space-y-2" key={base ? base.id + ':' + (draft?.formVersion ?? base.version) : 'new'}
+        onChange={() => {
+          if (goal && !draft) setEditing(current => new Map(current).set(goal.id, { ...goal, formVersion: goal.version }));
+        }}
+        onSubmit={async e => {
+          e.preventDefault();
+          const form = e.currentTarget;
+          const fields = new FormData(form);
+          const ok = await run(() => journey.setGoal(goal ?? day, goal?.id ?? crypto.randomUUID(), {
+            title: String(fields.get('title')).trim(), target: Number(fields.get('target')), paused: goal?.paused ?? false,
+          }, base?.version ?? null, versions.origin));
+          if (ok) {
+            if (goal) finish(goal);
+            else form.reset();
+          }
+        }}>
+        <label className="block">{id ? 'Nama target' : 'Goal name'}
+          <Input name="title" required defaultValue={base?.title} />
+        </label>
+        <label className="block">{id ? 'Jumlah' : 'Amount'}
+          <Input name="target" type="number" required min={1} step={1} defaultValue={base?.target ?? 1} />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <Button>{goal ? (id ? 'Ubah' : 'Update') : (id ? 'Tambah target' : 'Add goal')}</Button>
+          {goal && <>
+            <Button type="button" variant="outline" onClick={async () => {
+              const ok = await run(() => journey.setGoal(goal, goal.id, { ...goal, paused: !goal.paused },
+                base.version, versions.origin));
+              // Advance the edit only for our own successful pause, never for a peer's version.
+              if (ok && draft) setEditing(current => new Map(current).set(goal.id, { ...draft, version: base.version + 1 }));
+            }}>
+              {goal.paused ? (id ? 'Lanjutkan' : 'Resume') : (id ? 'Jeda' : 'Pause')}
+            </Button>
+            <Button type="button" variant="outline" onClick={async () => {
+              if (await run(() => journey.removeGoal(goal.seasonId, goal.id, base.version, versions.origin))) finish(goal);
+            }}>
+              {id ? 'Hapus' : 'Delete'}
+            </Button>
+          </>}
+        </div>
+      </form>;
+    })}
   </div>;
 }

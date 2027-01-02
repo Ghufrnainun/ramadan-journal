@@ -113,7 +113,7 @@ export function createJourney(store: Store) {
       const value = row.value as Target;
       validateTarget(value);
       requireValid(value.seasonId === seasonId && row.key === goalKey(seasonId, value.id));
-      return value;
+      return { ...value, version: row.version };
     });
   }
 
@@ -174,14 +174,14 @@ export function createJourney(store: Store) {
       await target.undo();
       if (previous === target) previous = undefined;
     },
-    async setGoal(day: Day, id: string, goal: Goal) {
+    async setGoal(day: Day, id: string, goal: Goal, expectedVersion?: number | null, origin?: string) {
       const target = { date: day.date, zone: day.zone, seasonId: day.seasonId, id, title: goal.title, target: goal.target, paused: goal.paused };
       validateTarget(target);
-      await change(goalKey(day.seasonId, id), target);
+      await change(goalKey(day.seasonId, id), target, expectedVersion, origin);
     },
-    async removeGoal(seasonId: string | null, id: string) {
+    async removeGoal(seasonId: string | null, id: string, expectedVersion?: number, origin?: string) {
       requireValid(idPattern.test(id) && (seasonId === null || idPattern.test(seasonId)));
-      await change(goalKey(seasonId, id), undefined);
+      await change(goalKey(seasonId, id), undefined, expectedVersion, origin);
     },
     async goals(seasonId: string | null) {
       return targets(await store.list('goal:'), seasonId);

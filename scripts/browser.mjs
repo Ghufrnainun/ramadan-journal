@@ -234,6 +234,39 @@ async function crossMidnight(browser) {
     await page.getByLabel('Tidak berpuasa').click();
     assert.equal(await reason.inputValue(), '');
     console.log('Fasting reason follows undo and reset, with stale edits kept for copying');
+
+    const goals = origin + '/goals?date=2026-02-19';
+    await page.goto(goals);
+    await page.getByLabel('Nama target').fill('Synthetic goal');
+    await press(page, 'Tambah target');
+    await by(page, 'button', 'Jeda').waitFor();
+    const editor = await openPage(context);
+    await editor.goto(goals);
+    await by(editor, 'button', 'Jeda').waitFor();
+    const title = editor.getByLabel('Nama target').first();
+    await title.fill('Synthetic local edit');
+    await press(page, 'Jeda');
+    await by(editor, 'button', 'Lanjutkan').waitFor();
+    assert.equal(await title.inputValue(), 'Synthetic local edit');
+    await press(editor, 'Ubah');
+    await see(editor, 'Catatan berubah.');
+    assert.equal(await title.inputValue(), 'Synthetic local edit');
+    await editor.close();
+    await page.reload();
+    await by(page, 'button', 'Lanjutkan').waitFor();
+    assert.equal(await page.getByLabel('Nama target').first().inputValue(), 'Synthetic goal');
+    console.log('Concurrent goal pause kept the saved version and the unsaved edit separate');
+    const sameTabTitle = page.getByLabel('Nama target').first();
+    await sameTabTitle.fill('Synthetic revised title');
+    await press(page, 'Lanjutkan');
+    await by(page, 'button', 'Jeda').waitFor();
+    assert.equal(await sameTabTitle.inputValue(), 'Synthetic revised title');
+    await press(page, 'Ubah');
+    await page.locator('main[aria-busy=false]').waitFor();
+    await page.reload();
+    await by(page, 'button', 'Jeda').waitFor();
+    assert.equal(await sameTabTitle.inputValue(), 'Synthetic revised title');
+    console.log('Same-tab resume preserves a pending goal title through update and reload');
   } finally {
     await context.close();
   }

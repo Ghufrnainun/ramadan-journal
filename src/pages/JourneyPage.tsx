@@ -149,7 +149,7 @@ export default function JourneyPage({ store, periods = unapproved }: {
             onBeginEdit={() => {
               if (selected !== day.date) setQuery({ date: day.date }, { replace: true });
             }} />}
-          {path === 'goals' && <Goals key={day.date} {...props} goals={data.goals} />}
+          {path === 'goals' && <Goals key={JSON.stringify([day.date, day.seasonId, versions.origin])} {...props} goals={data.goals} />}
         </>}
         {path === 'quran' && <Reading store={store} lang={lang} run={run} />}
         {path === 'settings' && <Account store={store} conflicts={data.conflicts} lang={lang} run={run} />}
