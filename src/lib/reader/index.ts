@@ -53,6 +53,7 @@ type Unavailable = {
   status: 'unavailable';
   reason: 'invalid-position' | 'invalid-response' | 'network' | 'timeout' | 'cancelled' | 'forbidden' | 'rate-limited' | 'http';
   retryAfter?: string;
+  httpStatus?: number;
 };
 type Failure = Held | Unavailable;
 
@@ -98,7 +99,7 @@ async function requestJson(fetcher: typeof fetch, url: string, signal?: AbortSig
       const retryAfter = response.headers.get('retry-after');
       return { ...unavailable('rate-limited'), ...(retryAfter ? { retryAfter } : {}) };
     }
-    if (!response.ok) return unavailable('http');
+    if (!response.ok) return { ...unavailable('http'), httpStatus: response.status };
     const body = await response.json();
     if (signal?.aborted) return unavailable('cancelled');
     if (timedOut) return unavailable('timeout');
@@ -145,6 +146,13 @@ export function createReaderService({
       Number.isFinite(Date.parse(item.reviewedAt)) && /^\d+(?:\.\d+){1,3}$/.test(item.version);
   }
 
+  async function checkTranslationVersion(edition: TranslationIdentity, signal?: AbortSignal): Promise<Failure | null> {
+    const update = await requestJson(fetcher, quranEnc + '/translations/updates?key=' + encodeURIComponent(edition.id), signal);
+    if (update.status !== 'ok') return update;
+    const verified = record(update.body);
+    return verified?.key === edition.id && verified.version === edition.version ? null : held('edition-changed');
+  }
+
   async function listEditions(lang: ReaderLanguage, signal?: AbortSignal, selected?: TranslationIdentity): Promise<EditionsResult> {
     const approvals = translationApprovals.filter((item) => approved(item, lang) &&
       (!selected || (selected.id === item.id && selected.version === item.version)));
@@ -161,13 +169,11 @@ export function createReaderService({
       const match = matches[0];
       if (matches.length !== 1 || match?.language_iso_code !== lang || match.version !== approval.version ||
         typeof match.title !== 'string' || !match.title.trim()) continue;
-      const update = await requestJson(fetcher, quranEnc + '/translations/updates?key=' + encodeURIComponent(approval.id), signal);
-      if (update.status !== 'ok') {
-        failure = update;
+      const mismatch = await checkTranslationVersion(approval, signal);
+      if (mismatch) {
+        failure = mismatch;
         continue;
       }
-      const verified = record(update.body);
-      if (verified?.key !== approval.id || verified.version !== approval.version) continue;
       editions.push({
         id: approval.id, version: approval.version, lang, title: match.title, publisher: approval.publisher,
         reviewedAt: approval.reviewedAt, credit: 'Sumber: QuranEnc.com', source: 'https://quranenc.com/',
@@ -191,7 +197,9 @@ export function createReaderService({
         source: arabicSource, revision: arabicApproval!.revision, saved };
     };
     if (result.status === 'ok') return extract(result.body, false);
-    if (offline && !signal?.aborted && ['network', 'timeout', 'http', 'rate-limited'].includes(result.reason)) {
+    const transient = ['network', 'timeout', 'rate-limited'].includes(result.reason) ||
+      (result.reason === 'http' && result.httpStatus !== undefined && result.httpStatus >= 500);
+    if (offline && !signal?.aborted && transient) {
       try {
         return await extract(await offline.loadSurah(surah), true);
       } catch {
@@ -217,6 +225,9 @@ export function createReaderService({
       (data.footnotes !== null && data.footnotes !== undefined && typeof data.footnotes !== 'string')) {
       return unavailable('invalid-response');
     }
+    // The passage endpoint is unversioned. Withhold it if the version changed while it loaded.
+    const mismatch = await checkTranslationVersion(edition, signal);
+    if (mismatch) return mismatch;
     return { status: 'available', edition, text: data.translation, footnotes: typeof data.footnotes === 'string' ? data.footnotes : '' };
   }
 

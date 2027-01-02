@@ -276,3 +276,40 @@ it('renders a separately reviewed Arabic package offline without substituting a 
   expect(await incompatible.loadPassage(position)).toMatchObject({ arabic: { status: 'unavailable', reason: 'network' } });
   expect(loadSurah).not.toHaveBeenCalled();
 });
+
+it.each([404, 410, 451])('does not open the offline package after the provider responds with HTTP %s', async (status) => {
+  const fixture = await approvedFixture();
+  const loadSurah = vi.fn(async () => fixture.surah);
+  const service = createReaderService({
+    fetch: async () => fetchJson({}, { status }),
+    arabicApproval: fixture.arabicApproval, subtle: webcrypto.subtle as SubtleCrypto,
+    verifiedArabicPackage: { revision: checks.revision, distributionEvidence: 'Synthetic offline rights', loadSurah },
+  });
+  const passage = await service.loadPassage(base);
+  expect(passage).toMatchObject({ position: base, arabic: { status: 'unavailable' } });
+  expect(loadSurah).not.toHaveBeenCalled();
+});
+
+it('withholds an unversioned verse response if the provider changes the selected version while loading it', async () => {
+  let version = idEdition.version;
+  const service = createReaderService({
+    translationApprovals: [idApproval, enApproval], release: 'test-release-1',
+    fetch: async (input, init) => {
+      expect(init?.cache).toBe('no-store');
+      const url = String(input);
+      if (url.endsWith('/translations/list/id')) return fetchJson({ translations: [
+        { key: idEdition.id, version, title: 'Synthetic ID edition', language_iso_code: 'id' },
+      ] });
+      if (url.includes('/translations/updates?key=' + idEdition.id)) return fetchJson({ key: idEdition.id, version });
+      if (url.endsWith('/translation/aya/indonesian_affairs/2/142')) {
+        version = '1.0.2';
+        return fetchJson({ result: { ...translated, translation: 'Unapproved revision' } });
+      }
+      throw new Error('Unexpected provider request');
+    },
+  });
+  const position = { ...base, translationEdition: idEdition };
+  const passage = await service.loadPassage(position);
+  expect(passage).toMatchObject({ position, translation: { status: 'held', reason: 'edition-changed' } });
+  expect(passage.translation).not.toHaveProperty('text');
+});
