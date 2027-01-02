@@ -4,7 +4,7 @@ export type PrivateOwner = { kind: 'guest' } | { kind: 'account'; userId: string
 
 export type PrivateErrorCode =
   | 'invalid' | 'storage' | 'quota' | 'corrupt' | 'inactive' | 'stale'
-  | 'session' | 'forbidden' | 'offline' | 'unavailable' | 'response';
+  | 'deletion-blocked' | 'session' | 'forbidden' | 'offline' | 'unavailable' | 'response';
 
 export class PrivateStoreError extends Error {
   constructor(readonly code: PrivateErrorCode, readonly retryAfterMs?: number) {

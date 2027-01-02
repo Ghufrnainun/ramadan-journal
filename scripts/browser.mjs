@@ -77,6 +77,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': mime[file.split('.').pop()], 'cache-control': 'no-cache' });
     res.end(content);
   } catch (error) {
+    if (error.code === '23503') return json({ code: error.code, message: 'legacy reference' }, 409);
     errors.push(error.code || error.name);
     json({ code: error.code }, 500);
   }
@@ -399,11 +400,26 @@ async function exercise(engine) {
     console.log('Public assets in shell', keys.length);
     assert.ok(keys.length > 2 && keys.every(key =>
       /^\/(assets\/[\w.-]+\.(js|css|woff2)|index\.html|manifest\.webmanifest|icon-\d+\.svg|pwa-\d+x\d+\.png|favicon\.ico)$/.test(key)));
+    // Reproduce a pre-upgrade cross-owner reference using only local fixture data.
+    const item = randomUUID();
+    await db.query("insert into public.checklist_items(id,user_id,label_id,label_en) values ($1,$2,'Test','Test')", [item, ownerA]);
+    await db.query("insert into public.daily_checklist(user_id,item_id,note) values ($1,$2,'Synthetic legacy note')", [ownerB, item]);
+    page.once('dialog', dialog => dialog.accept());
+    await press(page, 'Delete account');
+    await see(page, 'Account not deleted');
+    await see(page, 'Account ·');
+    assert.equal((await exportData(page, 'Export private data')).records.length, after.records.length);
+    const replacement = randomUUID();
+    await db.query("insert into public.checklist_items(id,user_id,label_id,label_en) values ($1,$2,'Test','Test')", [replacement, ownerB]);
+    await asUser(db, ownerB, sessionB, tx => tx.query('update public.daily_checklist set item_id=$1 where item_id=$2', [replacement, item]));
     page.once('dialog', dialog => dialog.accept());
     await press(page, 'Delete account');
     await see(page, 'Guest · On this device');
     assert.equal((await db.query('select count(*)::int as n from auth.users where id=$1', [ownerA])).rows[0].n, 0);
     assert.equal((await db.query('select count(*)::int as n from auth.users where id=$1', [ownerB])).rows[0].n, 1);
+    assert.equal((await db.query('select note from public.daily_checklist where item_id=$1', [replacement])).rows[0].note,
+      'Synthetic legacy note');
+    console.log('Blocked unsafe account deletion, then preserved the other owner after repair');
     console.log('J3/J7 SDK + synthetic Auth/PostgREST + PGlite verified, replay safe, shell assets', keys.length);
   } finally {
     await browser.close();
@@ -411,7 +427,7 @@ async function exercise(engine) {
 }
 
 try {
-  await bootstrap(db);
+  await bootstrap(db, { legacyApiGrants: true });
   await migrate(db);
   for (const { id, session } of identities) {
     await db.query('insert into auth.users (id,email) values ($1,$2)', [id, id.slice(-1) + '@example.test']);

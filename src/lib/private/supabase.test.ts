@@ -36,3 +36,9 @@ describe('private PostgreSQL pagination adapter', () => {
     expect(records.slice(-2).map(({ key }) => key)).toEqual(['\uE000', '\u{1F600}']);
   });
 });
+
+it('reports an unresolved legacy reference separately from a transient network failure', async () => {
+  const rpc = () => ({ abortSignal: async () => ({ error: { code: '23503' }, status: 409 }) });
+  const remote = supabasePrivateRemote({ rpc } as unknown as SupabaseClient<Database>);
+  await expect(remote.deleteAccount(owner)).rejects.toMatchObject({ code: 'deletion-blocked' });
+});

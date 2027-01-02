@@ -75,6 +75,7 @@ export function supabasePrivateRemote(supabase: SupabaseClient<Database>): Priva
       const { data, error, status } = await client.rpc('private_delete_account', {
         p_owner: userId, p_confirmed: true,
       }).abortSignal(AbortSignal.timeout(15_000));
+      if (error?.code === '23503') throw new PrivateStoreError('deletion-blocked');
       if (error) throw rpcError(error.code, status);
       if (data !== true) throw new PrivateStoreError('response');
     },

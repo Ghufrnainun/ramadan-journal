@@ -10,5 +10,7 @@ it('formats the selected zone and calendar date independently of language', () =
   expect(formatFor('en').activities(2)).toBe('2 activities');
   expect(formatFor('id').activities(1000)).toBe('1.000 kegiatan');
   expect(formatFor('en').error({ code: 'quota' })).toContain('Copy your draft');
+  expect(formatFor('id').error({ code: 'deletion-blocked' })).toContain('Akun belum dihapus');
+  expect(formatFor('en').error({ code: 'deletion-blocked' })).toContain('Account not deleted');
   expect(formatFor('id').error({ code: 'session' })).toContain('akun yang sama');
 });

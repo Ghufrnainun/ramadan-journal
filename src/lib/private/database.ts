@@ -121,7 +121,7 @@ function decodeOwner(value: unknown): OwnerData {
 
 const errors = new Set<unknown>([
   null, 'invalid', 'storage', 'quota', 'corrupt', 'inactive', 'stale',
-  'session', 'forbidden', 'offline', 'unavailable', 'response',
+  'deletion-blocked', 'session', 'forbidden', 'offline', 'unavailable', 'response',
 ]);
 
 function validError(value: unknown) {
