@@ -104,24 +104,37 @@ export function createPrivateStore({
   }
 
   async function runSync() {
-    const { allowed, lastSyncId } = await inspect((data) => ({
+    // Anchor this network round to the persisted owner generation, even for an empty cache.
+    const { allowed, lastSyncId, origin } = await withOwner(databaseName, ownerKey, assertAccess, 'readwrite', (data) => ({
       allowed: data.syncAttempts < MAX_ATTEMPTS && data.syncAfter <= Date.now(),
       lastSyncId: data.lastSyncId,
+      origin: data.origin,
     }));
     if (!allowed) return;
     const session = connection();
+
+    function assertSyncOrigin(data: OwnerData) {
+      if (data.origin !== origin) throw new PrivateStoreError('stale');
+    }
+
     let submitted: Set<string> | null = null;
     try {
       await session.remote.verify(session.userId);
       assertAccess();
       while (true) {
-        const batch = await inspect(selectBatch);
+        const batch = await inspect((data) => {
+          assertSyncOrigin(data);
+          return selectBatch(data);
+        });
         if (!batch.length) break;
         submitted = new Set(batch.map((entry) => entry.id));
         const results = await session.remote.apply(session.userId, batch.map(pendingOperation));
         assertAccess();
         validateResults(batch, results);
-        await mutate((data) => acknowledge(data, batch, results));
+        await mutate((data) => {
+          assertSyncOrigin(data);
+          acknowledge(data, batch, results);
+        });
         // An older intermediary may return a partial response. Unacknowledged work stays queued.
         if (results.length < batch.length) throw new PrivateStoreError('response');
         submitted = null;
@@ -131,6 +144,7 @@ export function createPrivateStore({
       assertAccess();
       if (!Array.isArray(changes) || !changes.every(validChange)) throw new PrivateStoreError('response');
       const changed = await withOwner(databaseName, ownerKey, assertAccess, 'readwrite', (data) => {
+        assertSyncOrigin(data);
         const dirty = new Set([...data.pending, ...data.conflicts].map((item) => item.key));
         let changed = false;
         for (const record of changes) {
@@ -155,6 +169,7 @@ export function createPrivateStore({
     } catch (error) {
       const syncError = normalizeError(error);
       const rejected = await mutate((data) => {
+        assertSyncOrigin(data);
         // Another tab may already have acknowledged this exact submission.
         if (submitted) {
           if (!data.pending.some((op) => submitted?.has(op.id))) return;
@@ -180,15 +195,28 @@ export function createPrivateStore({
     return inFlight;
   }
 
+  function notifySessionRejected(error: unknown) {
+    if (canAccess() && error instanceof PrivateStoreError && error.code === 'session') onSessionRejected?.();
+  }
+
+  async function readFromAccount<T>(read: (session: ReturnType<typeof connection>) => Promise<T>) {
+    const session = connection();
+    try {
+      await session.remote.verify(session.userId);
+      assertAccess();
+      const result = await read(session);
+      assertAccess();
+      return result;
+    } catch (error) {
+      notifySessionRejected(error);
+      throw error;
+    }
+  }
+
   async function legacy() {
     assertAccess();
     if (!userId) return {};
-    const session = connection();
-    await session.remote.verify(session.userId);
-    assertAccess();
-    const archive = await session.remote.legacy(session.userId);
-    assertAccess();
-    return archive;
+    return readFromAccount((session) => session.remote.legacy(session.userId));
   }
 
   return {
@@ -236,13 +264,15 @@ export function createPrivateStore({
       });
     },
     export: async () => {
-      const archive = await legacy();
-      let serverRecords: PrivateChange[] = [];
-      if (userId) {
-        const session = connection();
-        serverRecords = await session.remote.changes(session.userId);
-        if (!Array.isArray(serverRecords) || !serverRecords.every(validChange)) throw new PrivateStoreError('response');
-      }
+      const { archive, serverRecords } = userId
+        ? await readFromAccount(async (session) => {
+          const archive = await session.remote.legacy(session.userId);
+          assertAccess();
+          const serverRecords = await session.remote.changes(session.userId);
+          if (!Array.isArray(serverRecords) || !serverRecords.every(validChange)) throw new PrivateStoreError('response');
+          return { archive, serverRecords };
+        })
+        : { archive: {}, serverRecords: [] };
       return inspect((data) => {
         const dirty = new Set([...data.pending, ...data.conflicts].map((item) => item.key));
         const records = new Map(data.records.map((record) => [record.key, record]));
@@ -274,6 +304,7 @@ export function createPrivateStore({
           if (imported.has(id)) continue;
           imported.add(id);
           const existing = data.records.find((item) => item.key === record.key);
+          if (existing && !existing.deleted && sameValue(existing.value, record.value)) continue;
           const op = operation(record.key, record.value, false, 0);
           if (existing) {
             data.conflicts.push({ operationId: op.id, key: op.key, local: op, remote: existing });
@@ -311,9 +342,7 @@ export function createPrivateStore({
       if (expectedRemote !== undefined && !sameRevision(expectedRemote, observed.remote)) {
         throw new PrivateStoreError('stale');
       }
-      const session = connection();
-      await session.remote.verify(session.userId);
-      const changes = await session.remote.changes(session.userId);
+      const changes = await readFromAccount((session) => session.remote.changes(session.userId));
       if (!Array.isArray(changes) || !changes.every(validChange)) throw new PrivateStoreError('response');
       const resolved = await mutate((data) => {
         const conflict = data.conflicts.find((item) => item.operationId === operationId);
@@ -366,6 +395,7 @@ export function createPrivateStore({
         await session.remote.deleteAccount(session.userId);
       } catch (error) {
         deleting = false;
+        notifySessionRejected(error);
         throw error;
       }
 

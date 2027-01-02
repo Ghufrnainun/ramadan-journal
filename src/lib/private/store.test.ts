@@ -506,3 +506,141 @@ function deferred<T>() {
   const promise = new Promise<T>((finish) => { resolve = finish; });
   return { promise, resolve };
 }
+
+
+describe('private store across account changes and restarts', () => {
+  it('does not restore the old account cache when a pull finishes after deletion in another tab', async () => {
+    const server = new Map<string, PrivateChange>();
+    const remote = simulatedRemote(server);
+    const fetched = deferred<void>();
+    const reply = deferred<void>();
+    const fast = account('deleted-account-tabs', 'account-a', remote);
+    const slow = account('deleted-account-tabs', 'account-a', {
+      ...remote,
+      changes: async (owner) => {
+        const snapshot = await remote.changes(owner);
+        fetched.resolve();
+        await reply.promise;
+        return snapshot;
+      },
+    });
+    remote.deleteAccount = async () => { server.clear(); };
+    await fast.put('journal', 'old private writing');
+    await fast.sync();
+
+    const sync = slow.sync().catch((error: unknown) => error);
+    await fetched.promise;
+    await fast.deleteAccount(true);
+    const guest = createPrivateStore({ owner: { kind: 'guest' }, databaseName: 'deleted-account-tabs' });
+    await guest.put('journal', 'guest writing');
+    reply.resolve();
+    await sync;
+
+    expect(await account('deleted-account-tabs', 'account-a').read('journal')).toBeNull();
+    expect(await guest.read('journal')).toMatchObject({ value: 'guest writing' });
+  });
+
+  it('treats a repeated guest import as already present after the account cache is cleared', async () => {
+    const databaseName = 'import-after-cache-clear';
+    const guest = createPrivateStore({ owner: { kind: 'guest' }, databaseName });
+    const server = new Map<string, PrivateChange>();
+    const remote = simulatedRemote(server);
+    const store = account(databaseName, 'account-a', remote);
+    await guest.put('journal', { text: 'guest draft', mood: 'calm' });
+    expect(await store.importGuest(true)).toBe(1);
+    await store.sync();
+    await store.clearLocal(true);
+
+    const restored = account(databaseName, 'account-a', remote);
+    await restored.sync();
+    expect(await restored.importGuest(true)).toBe(0);
+    expect(await restored.status()).toMatchObject({ pending: 0, conflicts: 0, state: 'synced' });
+    expect(await restored.read('journal')).toMatchObject({ value: { text: 'guest draft', mood: 'calm' }, version: 1 });
+  });
+
+  it('keeps changed guest writing separate until an explicit conflict choice', async () => {
+    const databaseName = 'changed-guest-revision';
+    const guest = createPrivateStore({ owner: { kind: 'guest' }, databaseName });
+    const remote = simulatedRemote(new Map());
+    const store = account(databaseName, 'account-a', remote);
+    await guest.put('journal', 'first guest writing');
+    expect(await store.importGuest(true)).toBe(1);
+    await store.sync();
+    await guest.put('journal', 'second guest writing');
+    const reopened = account(databaseName, 'account-a', remote);
+    expect(await reopened.importGuest(true)).toBe(1);
+    expect(await store.importGuest(true)).toBe(0);
+    const [conflict] = await reopened.conflicts();
+    expect(conflict.local.value).toBe('second guest writing');
+    expect(conflict.remote?.value).toBe('first guest writing');
+    expect(await reopened.read('journal')).toMatchObject({ value: 'first guest writing' });
+    await reopened.resolve(conflict.operationId, 'local', conflict.remote);
+    await reopened.sync();
+    expect(await reopened.read('journal')).toMatchObject({ value: 'second guest writing', version: 2 });
+    expect(await reopened.importGuest(true)).toBe(0);
+    expect(await guest.read('journal')).toMatchObject({ value: 'second guest writing' });
+  });
+
+  it.each(['export', 'legacy', 'deleteAccount'] as const)(
+    'revokes the active cache binding when the server rejects the session during %s',
+    async (action) => {
+      let active = true;
+      const remote = simulatedRemote(new Map());
+      const reject = vi.fn(() => { active = false; });
+      const databaseName = 'rejected-session-' + action;
+      const store = createPrivateStore({
+        owner: { kind: 'account', userId: 'account-a' }, databaseName,
+        remote, canAccess: () => active, onSessionRejected: reject,
+      });
+      await store.put('journal', 'only the account owner');
+      async function rejected(): Promise<never> {
+        throw new PrivateStoreError('session');
+      }
+      if (action === 'export') remote.changes = rejected;
+      if (action === 'legacy') remote.legacy = rejected;
+      if (action === 'deleteAccount') remote.deleteAccount = rejected;
+
+      await expect(store[action](true)).rejects.toMatchObject({ code: 'session' });
+      expect(reject).toHaveBeenCalledOnce();
+      await expect(store.read('journal')).rejects.toMatchObject({ code: 'inactive' });
+      const reopened = account(databaseName, 'account-a', remote);
+      expect(await reopened.status()).toMatchObject({ pending: 1 });
+    },
+  );
+
+
+  it('copies an approved guest revision once per owner across tabs and preserves rollback', async () => {
+    const databaseName = 'import-across-accounts';
+    let owner = 'account-a';
+    const guest = createPrivateStore({ owner: { kind: 'guest' }, databaseName });
+    const asOwner = (userId: string) => createPrivateStore({
+      owner: { kind: 'account', userId }, databaseName, canAccess: () => owner === userId,
+    });
+    const tabA = asOwner('account-a');
+    await guest.put('journal', 'guest revision');
+    expect(await tabA.importGuest(false)).toBe(0);
+    const write = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    });
+    try {
+      await expect(tabA.importGuest(true)).rejects.toMatchObject({ code: 'quota' });
+    } finally {
+      write.mockRestore();
+    }
+    expect(await tabA.list()).toEqual([]);
+    const copies = await Promise.all([tabA.importGuest(true), asOwner('account-a').importGuest(true)]);
+    expect(copies.sort()).toEqual([0, 1]);
+    expect(await tabA.status()).toMatchObject({ pending: 1, conflicts: 0 });
+    owner = 'account-b';
+    await expect(tabA.importGuest(true)).rejects.toMatchObject({ code: 'inactive' });
+    const tabB = asOwner('account-b');
+    expect(await tabB.list()).toEqual([]);
+    expect(await tabB.importGuest(false)).toBe(0);
+    expect(await tabB.importGuest(true)).toBe(1);
+    owner = 'account-a';
+    const reopened = asOwner('account-a');
+    expect(await reopened.importGuest(true)).toBe(0);
+    expect(await reopened.status()).toMatchObject({ pending: 1, conflicts: 0 });
+    expect(await guest.read('journal')).toMatchObject({ value: 'guest revision' });
+  });
+});
