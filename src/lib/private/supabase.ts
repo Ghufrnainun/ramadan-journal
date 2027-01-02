@@ -49,11 +49,12 @@ export function supabasePrivateRemote(supabase: SupabaseClient<Database>): Priva
         if (!Array.isArray(page) || page.length > PAGE_SIZE || !page.every(validChange)) {
           throw new PrivateStoreError('response');
         }
-        records.push(...page);
+        for (const record of page) {
+          if (after !== null && !keyFollows(after, record.key)) throw new PrivateStoreError('response');
+          after = record.key;
+          records.push(record);
+        }
         if (page.length < PAGE_SIZE) return records;
-        const lastKey: string = page[page.length - 1].key;
-        if (lastKey === after) throw new PrivateStoreError('response');
-        after = lastKey;
       }
     },
     legacy: async (userId) => {
@@ -85,4 +86,15 @@ function rpcError(code: string, status: number) {
   if (status === 403 || code === '42501') return new PrivateStoreError('forbidden');
   if (code === '22023' || code === '22P02') return new PrivateStoreError('invalid');
   return new PrivateStoreError('unavailable');
+}
+const encoder = new TextEncoder();
+
+// The RPC sorts keys using PostgreSQL's C collation over UTF-8 bytes.
+function keyFollows(previous: string, next: string): boolean {
+  const left = encoder.encode(previous);
+  const right = encoder.encode(next);
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    if (left[index] !== right[index]) return left[index] < right[index];
+  }
+  return left.length < right.length;
 }
