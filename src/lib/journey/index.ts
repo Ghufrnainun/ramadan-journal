@@ -1,4 +1,4 @@
-import type { PrivateStore } from '@/lib/private';
+import type { PrivateEdit, PrivateStore } from '@/lib/private';
 
 export type Period = {
   id: string; start: string; end: string | null; status: 'estimated' | 'confirmed';
@@ -16,7 +16,7 @@ export type Entries = Record<typeof activities[number], true> & {
 export type Kind = keyof Entries;
 type Item = Day & { kind: Kind; data: Entries[Kind] };
 type Target = Day & Goal & { id: string };
-type Store = Pick<PrivateStore, 'read' | 'list' | 'put' | 'remove'>;
+type Store = Pick<PrivateStore, 'read' | 'list' | 'edit'>;
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const kinds: Kind[] = [...activities, 'fasting', 'journal', 'draft'];
 
@@ -60,16 +60,37 @@ const goalKey = (season: string | null, id: string) => `goal:${season ?? '~'}:${
 
 // A store is bound to one owner. A revised calendar must not create a second entry for the same date.
 export function createJourney(store: Store) {
-  let previous: { key: string; before: unknown; after: unknown } | undefined;
+  let previous: { key: string; undo: () => Promise<void> } | undefined;
+
+  async function commit(changes: PrivateEdit[]) {
+    const undo = await store.edit(changes);
+    if (undo) previous = { key: changes[0].key, undo };
+  }
+
   async function change(key: string, after: unknown, expectedVersion?: number | null) {
-    const current = await store.read(key);
-    const before = current?.value;
-    const version = current?.version ?? null;
-    if (expectedVersion !== undefined && expectedVersion !== version) throw new Error('conflict');
-    if (JSON.stringify(before) === JSON.stringify(after)) return;
-    if (after === undefined) await store.remove(key, version);
-    else await store.put(key, after, version);
-    previous = { key, before, after };
+    const version = expectedVersion === undefined ? (await store.read(key))?.version ?? null : expectedVersion;
+    const update = after === undefined ? { remove: true as const } : { value: after };
+    await commit([{ key, expectedVersion: version, ...update }]);
+  }
+
+  async function save<K extends Kind>(day: Day, kind: K, data: Entries[K], expectedVersion?: number | null,
+    draftVersion?: number | null) {
+    const item = { date: day.date, zone: day.zone, seasonId: day.seasonId, kind, data };
+    validateItem(item);
+    const key = entryKey(day.date, kind);
+    const current = await store.read<Item>(key);
+    const draftKey = entryKey(day.date, 'draft');
+    const original = current?.value ?? (draftVersion != null ? (await store.read<Item>(draftKey))?.value : undefined);
+    if (original) {
+      validateItem(original);
+      requireValid(original.kind === (current ? kind : 'draft') && original.date === day.date);
+      item.zone = original.zone;
+      item.seasonId = original.seasonId;
+    }
+    const version = expectedVersion === undefined ? current?.version ?? null : expectedVersion;
+    const changes: PrivateEdit[] = [{ key, value: item, expectedVersion: version }];
+    if (draftVersion !== undefined) changes.push({ key: draftKey, remove: true, expectedVersion: draftVersion });
+    await commit(changes);
   }
 
   async function entries(prefix = 'day:') {
@@ -94,10 +115,6 @@ export function createJourney(store: Store) {
       return previous.key.startsWith('day:' + day.date + ':') ||
         previous.key.startsWith('goal:' + (day.seasonId ?? '~') + ':');
     },
-    async discardDraft(day: Day, version: number) {
-      validateDay(day);
-      await store.remove(entryKey(day.date, 'draft'), version);
-    },
     async snapshot(day: Day) {
       validateDay(day);
       const records = await store.list<Item>('day:' + day.date + ':');
@@ -116,18 +133,11 @@ export function createJourney(store: Store) {
       const rows = await entries(`day:${day.date}:`);
       return Object.fromEntries(rows.map(row => [row.kind, row.data]));
     },
-    async save<K extends Kind>(day: Day, kind: K, data: Entries[K], expectedVersion?: number | null) {
-      const item = { date: day.date, zone: day.zone, seasonId: day.seasonId, kind, data };
-      validateItem(item);
-      const key = entryKey(day.date, kind);
-      const original = (await store.read<Item>(key))?.value;
-      if (original) {
-        validateItem(original);
-        requireValid(original.kind === kind && original.date === day.date);
-        item.zone = original.zone;
-        item.seasonId = original.seasonId;
-      }
-      await change(key, item, expectedVersion);
+    save<K extends Kind>(day: Day, kind: K, data: Entries[K], expectedVersion?: number | null) {
+      return save(day, kind, data, expectedVersion);
+    },
+    saveJournal(day: Day, data: Journal, versions: { journal: number | null; draft: number | null }) {
+      return save(day, 'journal', data, versions.journal, versions.draft);
     },
     async remove(day: Day, kind: Kind, expectedVersion?: number | null) {
       validateDay(day);
@@ -136,14 +146,9 @@ export function createJourney(store: Store) {
     },
     async undo() {
       if (!previous) return;
-      const { key, before, after } = previous;
-      const current = await store.read(key);
-      if (JSON.stringify(current?.value) !== JSON.stringify(after)) {
-        throw new Error('conflict');
-      }
-      if (before === undefined) await store.remove(key, current?.version ?? null);
-      else await store.put(key, before, current?.version ?? null);
-      previous = undefined;
+      const target = previous;
+      await target.undo();
+      if (previous === target) previous = undefined;
     },
     async setGoal(day: Day, id: string, goal: Goal) {
       const target = { date: day.date, zone: day.zone, seasonId: day.seasonId, id, title: goal.title, target: goal.target, paused: goal.paused };

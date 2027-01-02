@@ -20,6 +20,7 @@ interface StoreOptions {
 
 const MAX_ATTEMPTS = 8;
 const BATCH_SIZE = 64;
+const documentId = crypto.randomUUID();
 const transient = new Set<PrivateErrorCode>(['unavailable', 'response', 'offline']);
 
 export function createPrivateStore({
@@ -45,7 +46,7 @@ export function createPrivateStore({
     window.dispatchEvent(new Event(event));
     if (typeof BroadcastChannel !== 'undefined') {
       const channel = new BroadcastChannel(event);
-      channel.postMessage('changed');
+      channel.postMessage(documentId);
       channel.close();
     }
   }
@@ -68,23 +69,24 @@ export function createPrivateStore({
     return { userId, remote };
   }
 
-  function save(key: string, value: Json, deleted: boolean, expectedVersion?: number | null) {
+  function write(data: OwnerData, key: string, value: Json, deleted: boolean, expectedVersion?: number | null) {
     validateKey(key);
-    return mutate((data) => {
-      const previous = data.records.find((item) => item.key === key);
-      if (expectedVersion !== undefined && expectedVersion !== (previous?.deleted ? null : previous?.version ?? null)) {
-        throw new PrivateStoreError('stale');
-      }
-      const op = operation(key, value, deleted, previous?.version ?? 0);
-      merge(data, localChange(op));
-      if (!userId) return;
+    const previous = data.records.find((item) => item.key === key);
+    if (expectedVersion !== undefined && expectedVersion !== (previous?.deleted ? null : previous?.version ?? null)) {
+      throw new PrivateStoreError('stale');
+    }
+    const op = operation(key, value, deleted, previous?.version ?? 0);
+    const next = localChange(op);
+    merge(data, next);
+    if (userId) {
       const existingConflict = data.conflicts.find((item) => item.key === key);
       if (existingConflict) {
         data.conflicts.push({ operationId: op.id, key, local: op, remote: existingConflict.remote });
       } else {
         enqueue(data, op);
       }
-    });
+    }
+    return next;
   }
 
   async function runSync() {
@@ -183,8 +185,41 @@ export function createPrivateStore({
     },
     list: <T = Json,>(prefix = '') =>
       inspect((data) => visibleRecords<T>(data).filter((record) => record.key.startsWith(prefix))),
-    put: async (key, value, expectedVersion) => save(key, toJson(value), false, expectedVersion),
-    remove: async (key, expectedVersion) => save(key, null, true, expectedVersion),
+    put: async (key, value, expectedVersion) => {
+      const content = toJson(value);
+      await mutate(data => write(data, key, content, false, expectedVersion));
+    },
+    remove: async (key, expectedVersion) => {
+      await mutate(data => write(data, key, null, true, expectedVersion));
+    },
+    edit: async changes => {
+      if (new Set(changes.map(change => change.key)).size !== changes.length) throw new PrivateStoreError('invalid');
+      const edits = changes.map(change => ({
+        key: change.key, expected: change.expectedVersion, deleted: 'remove' in change,
+        value: 'value' in change ? toJson(change.value) : null,
+      }));
+      const { origin, applied } = await mutate(data => {
+        const applied: { before?: PrivateChange; after: PrivateChange }[] = [];
+        for (const { key, expected, value, deleted } of edits) {
+          validateKey(key);
+          const before = data.records.find(record => record.key === key && !record.deleted);
+          if ((before?.version ?? null) !== expected) throw new PrivateStoreError('stale');
+          if (deleted ? !before : before && sameValue(before.value, value)) continue;
+          applied.push({ before, after: write(data, key, value, deleted, expected) });
+        }
+        return { origin: data.origin, applied };
+      });
+      if (!applied.length) return null;
+      // Compare the whole write, including tombstones, in the same transaction as its inverse.
+      return () => mutate(data => {
+        if (origin !== data.origin) throw new PrivateStoreError('stale');
+        for (const { before, after } of applied) {
+          const current = data.records.find(record => record.key === after.key);
+          if (!current || !sameRevision(current, after)) throw new PrivateStoreError('stale');
+          write(data, after.key, before?.value ?? null, !before);
+        }
+      });
+    },
     export: async () => {
       const archive = await legacy();
       let serverRecords: PrivateChange[] = [];
@@ -302,7 +337,9 @@ export function createPrivateStore({
       const notify = () => { if (!deleting && canAccess()) handler(); };
       window.addEventListener(event, notify);
       const channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(event);
-      if (channel) channel.onmessage = notify;
+      if (channel) channel.onmessage = message => {
+        if (message.data !== documentId) notify();
+      };
       return () => {
         channel?.close();
         window.removeEventListener(event, notify);

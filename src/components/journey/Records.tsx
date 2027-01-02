@@ -79,10 +79,8 @@ export function JournalEditor({ journey, day, entries, lang, run, versions, onBe
   async function save(kind: 'draft' | 'journal') {
     const done = await run(async () => {
       const value = form.mood ? { text: form.text, mood: form.mood } : { text: form.text };
-      await journey.save(form.day, kind, value, form.base[kind]);
-      if (kind === 'journal' && form.base.draft !== null) {
-        await journey.discardDraft(form.day, form.base.draft);
-      }
+      if (kind === 'journal') await journey.saveJournal(form.day, value, form.base);
+      else await journey.save(form.day, 'draft', value, form.base.draft);
     });
     if (done) setEdit(undefined);
   }
