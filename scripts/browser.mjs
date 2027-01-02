@@ -1,7 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { once } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { chromium, webkit } from 'playwright-core';
@@ -203,6 +205,46 @@ async function crossMidnight(browser) {
     console.log('Two real tabs preserved the draft and saved journal on a stale publication');
   } finally {
     await context.close();
+  }
+}
+
+async function restartOffline() {
+  const prefix = join(await realpath(tmpdir()), 'ramadan-guest-');
+  const profile = await mkdtemp(prefix);
+  try {
+    for (const restart of [false, true]) {
+      const context = await chromium.launchPersistentContext(profile, {
+        offline: restart, permissions: [], acceptDownloads: true,
+      });
+      try {
+        await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+        const page = await openPage(context);
+        const navigation = await page.goto(origin + '/reflection?date=2026-02-19');
+        const journal = page.getByLabel('Jurnal pribadi');
+        if (!restart) {
+          await page.waitForFunction(() => !!navigator.serviceWorker?.controller);
+          await context.setOffline(true);
+          await journal.fill('Synthetic cold start');
+          await press(page, 'Simpan draf');
+          await see(page, 'Draf tersimpan');
+        } else {
+          assert.ok(navigation.fromServiceWorker());
+          assert.equal(await page.evaluate(() => navigator.onLine), false);
+          assert.equal(await journal.inputValue(), 'Synthetic cold start');
+          await follow(page, 'Data dan akun');
+          const data = await exportData(page, 'Ekspor data pribadi');
+          assert.equal(data.records.length, 1);
+          assert.equal(data.records[0].key, 'day:2026-02-19:draft');
+          assert.equal(data.records[0].value.data.text, 'Synthetic cold start');
+          console.log('Chromium process restarted offline with the saved draft and matching export');
+        }
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    if (await realpath(profile) !== profile || !profile.startsWith(prefix)) throw new Error('Unexpected temporary profile path');
+    await rm(profile, { recursive: true, maxRetries: 3 });
   }
 }
 
@@ -488,6 +530,7 @@ try {
   await once(server, 'listening');
   origin = 'http://127.0.0.1:' + server.address().port;
   await measureStartup();
+  await restartOffline();
   await exercise(chromium);
   await exercise(webkit);
   assert.deepEqual(errors, []);
