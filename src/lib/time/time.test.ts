@@ -261,3 +261,15 @@ it('rejects inconsistent day ordinals from an otherwise matching seasonal timeta
   });
   expect(await service.load(city, day)).toEqual({ status: 'unavailable', reason: 'invalid-response' });
 });
+
+it('stops the dependent countdown at cache expiry on an already open page', async () => {
+  const fetch = vi.fn(async () => eqResponse());
+  const service = createScheduleService({ profiles: [{ ...eqProfile, cacheMaxAgeMs: 5000 }], now: () => now,
+    storage: localStorage, fetch });
+  await service.load(city, day);
+  fetch.mockRejectedValue(new TypeError('offline'));
+  const cached = await service.load(city, day);
+  if (cached.status !== 'available' || !cached.saved) throw new Error('Expected a saved timetable');
+  expect(nextScheduleEvent(cached.schedule, now)?.event).toBe('maghrib');
+  expect(nextScheduleEvent(cached.schedule, new Date(now.getTime() + 5000))).toBeNull();
+});

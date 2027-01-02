@@ -26,7 +26,9 @@ it('renders saved times with a countdown only until the selected city changes', 
   const fixture = { code: 200, data: { provinsi: 'Synthetic', kabkota: 'Synthetic', bulan: 2, tahun: 2026,
     jadwal: [{ tanggal: 19, tanggal_lengkap: '2026-02-19', imsak: '04:10', subuh: '04:20', dzuhur: '12:00',
       ashar: '15:00', maghrib: '18:00', isya: '19:00' }] } };
-  const now = () => new Date('2026-02-19T04:00:00Z');
+  vi.useFakeTimers();
+  let time = Date.parse('2026-02-19T04:00:00Z');
+  const now = () => new Date(time);
   const fetch = vi.fn(async () => Response.json(fixture));
   const service = createScheduleService({ profiles: [profile], storage: localStorage, now, fetch });
   try {
@@ -35,11 +37,17 @@ it('renders saved times with a countdown only until the selected city changes', 
     await act(async () => root.render(<VerifiedSchedule lang="id" city={city} service={service} now={now} />));
     expect(node.textContent).toContain('Data tersimpan');
     expect(node.textContent).toContain('Berikutnya · Zuhur · 60 menit');
+    time += 60_000;
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(node.textContent).not.toContain('Data tersimpan');
+    expect(node.textContent).not.toContain('12:00');
+    expect(node.textContent).not.toContain('Berikutnya');
+    expect(node.querySelector('button')).not.toBeNull();
     await act(async () => root.render(<VerifiedSchedule lang="en" city={defaultCityIndex.get('2643743')} service={service} now={now} />));
     expect(node.textContent).toContain('awaiting verification');
     expect(node.textContent).not.toContain('12:00');
     expect(node.textContent).not.toContain('Next');
-  } finally { close(); }
+  } finally { close(); vi.useRealTimers(); }
 });
 
 it('keeps the approved edition, footnotes, literal text and RTL metadata in both interface languages', async () => {

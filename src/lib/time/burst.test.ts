@@ -171,3 +171,21 @@ it('shares a no-store response only in flight, then refetches without a saved fa
   expect(await active()).toMatchObject({ status: 'unavailable' });
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it('releases calendar subscribers even if the response body ignores cancellation', async () => {
+  vi.useFakeTimers();
+  try {
+    const response = Response.json({});
+    vi.spyOn(response, 'json').mockImplementation(() => new Promise(() => {}));
+    const calendar = createSeasonService({
+      profiles: [{ region: 'ID', authority: 'Test', evidence: 'synthetic', revision: 1 }],
+      fetch: async () => response,
+    });
+    const result = vi.fn();
+    void calendar.load('ID', 1447).then(result);
+    await vi.advanceTimersByTimeAsync(8001);
+    expect(result).toHaveBeenCalledWith({ status: 'unavailable', reason: 'request-failed' });
+  } finally {
+    vi.useRealTimers();
+  }
+});

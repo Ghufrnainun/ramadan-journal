@@ -2,7 +2,7 @@ export { createCityIndex, type City, type CityId, type CityIndex } from './citie
 export { defaultCityIndex } from './city-data';
 export { cityLocalDay, isLocalDay, shiftLocalDay } from './date';
 export {
-  createScheduleService, createScheduleSelection, defaultScheduleService, nextScheduleEvent,
+  createScheduleService, createScheduleSelection, defaultScheduleService, expiredSchedule, nextScheduleEvent,
   type Schedule, type ScheduleProfile, type ScheduleResult, type ScheduleService,
 } from './schedule';
 export {

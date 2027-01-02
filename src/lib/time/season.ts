@@ -136,9 +136,9 @@ export function createSeasonService({
           authoritative ? { status: 'available', season: authoritative } : { status: 'unavailable', reason };
       const deadline = requestDeadline(signal);
       try {
-        const response = await fetcher(`https://api.aladhan.com/v1/hToGCalendar/9/${year}`, { method: 'GET', cache: 'no-store', signal: deadline.signal });
-        if (deadline.signal.aborted || !response.ok) return unavailable('request-failed');
-        const payload = await response.json();
+        const response = await deadline.wait(fetcher(`https://api.aladhan.com/v1/hToGCalendar/9/${year}`, { method: 'GET', cache: 'no-store', signal: deadline.signal }));
+        if (deadline.signal.aborted || !response?.ok) return unavailable('request-failed');
+        const payload = await deadline.wait(response.json());
         if (deadline.signal.aborted) return unavailable('request-failed');
         const days: unknown[] = payload?.data;
         if (payload?.code !== 200 || !Array.isArray(days) || ![29, 30].includes(days.length)) return unavailable('invalid-response');

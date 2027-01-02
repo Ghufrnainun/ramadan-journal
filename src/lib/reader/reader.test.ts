@@ -323,3 +323,17 @@ it('checks the full edition against metadata when chapter totals appear only in 
   chapters[0].ayahs.pop();
   expect(await verify()).toEqual({ status: 'invalid' });
 });
+
+it('returns a bounded failure when the edition request ignores abort', async () => {
+  vi.useFakeTimers();
+  try {
+    const service = createReaderService({ translationApprovals: [idApproval], release: 'test-release-1',
+      fetch: () => new Promise<Response>(() => {}) });
+    const result = vi.fn();
+    void service.listEditions('id').then(result);
+    await vi.advanceTimersByTimeAsync(8001);
+    expect(result).toHaveBeenCalledWith({ status: 'unavailable', reason: 'timeout' });
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -34,6 +34,7 @@ export interface Schedule {
   method: string;
   revision: string;
   fetchedAt: number;
+  expiresAt?: number;
   events: Partial<Record<EventName, ScheduleEvent>>;
 }
 
@@ -148,6 +149,7 @@ export function createScheduleService({
       return { status: 'available', saved, schedule: {
         cityId: city.id, day, zone: city.zone, source: profile.source, method,
         revision: profile.revision, fetchedAt, events: parsed,
+        ...(saved ? { expiresAt: fetchedAt + maxAge } : {}),
       } };
     };
     let cacheAllowed = maxAge > 0;
@@ -170,13 +172,8 @@ export function createScheduleService({
     let response: Response | null = null;
     let body: unknown;
     const deadline = requestDeadline(signal);
-    let interrupt!: () => void;
-    const interrupted = new Promise<null>((resolve) => { interrupt = () => resolve(null); });
-    deadline.signal.addEventListener('abort', interrupt, { once: true });
     try {
-      response = await Promise.race([
-        fetcher(url, { method: 'GET', cache: 'no-store', signal: deadline.signal }), interrupted,
-      ]);
+      response = await deadline.wait(fetcher(url, { method: 'GET', cache: 'no-store', signal: deadline.signal }));
       if (signal.aborted) return fail('cancelled');
       if (!response?.ok || deadline.signal.aborted) return readSaved('request-failed');
       if (/\bno-store\b/i.test(response.headers.get('cache-control') ?? '')) {
@@ -188,12 +185,11 @@ export function createScheduleService({
           // This request must still bypass storage even if invalidation fails.
         }
       }
-      body = await Promise.race([response.json(), interrupted]);
+      body = await deadline.wait(response.json());
       if (deadline.signal.aborted) return readSaved('request-failed');
     } catch {
       return readSaved(response && !deadline.signal.aborted ? 'invalid-response' : 'request-failed');
     } finally {
-      deadline.signal.removeEventListener('abort', interrupt);
       deadline.close();
     }
     if (signal?.aborted) return fail('cancelled');
@@ -286,8 +282,13 @@ export function createScheduleSelection(service: ScheduleService) {
   };
 }
 
+export function expiredSchedule(schedule: Schedule, now: Date) {
+  return schedule.expiresAt !== undefined &&
+    (now.getTime() < schedule.fetchedAt || now.getTime() >= schedule.expiresAt);
+}
+
 export function nextScheduleEvent(today: Schedule, now: Date, tomorrow?: Schedule) {
-  if (cityLocalDay(now, today.zone) !== today.day) return null;
+  if (cityLocalDay(now, today.zone) !== today.day || expiredSchedule(today, now)) return null;
   const next = (schedule: Schedule) => {
     for (const event of events) {
       const item = schedule.events[event];
@@ -298,7 +299,7 @@ export function nextScheduleEvent(today: Schedule, now: Date, tomorrow?: Schedul
     return null;
   };
   const current = next(today);
-  if (current || !tomorrow || tomorrow.cityId !== today.cityId || tomorrow.zone !== today.zone ||
+  if (current || !tomorrow || expiredSchedule(tomorrow, now) || tomorrow.cityId !== today.cityId || tomorrow.zone !== today.zone ||
     tomorrow.method !== today.method || tomorrow.source !== today.source ||
     tomorrow.revision !== today.revision || tomorrow.day !== shiftLocalDay(today.day, 1)) return current;
   return next(tomorrow);

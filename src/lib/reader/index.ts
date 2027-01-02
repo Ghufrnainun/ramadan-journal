@@ -1,3 +1,4 @@
+import { requestDeadline } from '@/lib/time/request';
 import {
   cloudData, digestChapter, isArabicEdition, localReaderIndex, lookupVerse, parseArabicChapter,
   parseReadingPosition, record, type ReaderIndex, type ReadingPosition, type TranslationIdentity, type VerseReference,
@@ -85,32 +86,27 @@ const unavailable = (reason: Unavailable['reason']): Unavailable => ({ status: '
 
 async function requestJson(fetcher: typeof fetch, url: string, signal?: AbortSignal): Promise<{ status: 'ok'; body: unknown } | Unavailable> {
   if (signal?.aborted) return unavailable('cancelled');
-  const request = new AbortController();
-  const abort = () => request.abort();
-  signal?.addEventListener('abort', abort, { once: true });
-  let timedOut = false;
-  const timeout = setTimeout(() => { timedOut = true; request.abort(); }, 8_000);
+  const request = requestDeadline(signal);
   try {
-    const response = await fetcher(url, { method: 'GET', cache: 'no-store', credentials: 'omit', signal: request.signal });
+    const response = await request.wait(fetcher(url, { method: 'GET', cache: 'no-store', credentials: 'omit', signal: request.signal }));
     if (signal?.aborted) return unavailable('cancelled');
-    if (timedOut) return unavailable('timeout');
+    if (request.signal.aborted || !response) return unavailable('timeout');
     if (response.status === 403) return unavailable('forbidden');
     if (response.status === 429) {
       const retryAfter = response.headers.get('retry-after');
       return { ...unavailable('rate-limited'), ...(retryAfter ? { retryAfter } : {}) };
     }
     if (!response.ok) return { ...unavailable('http'), httpStatus: response.status };
-    const body = await response.json();
+    const body = await request.wait(response.json());
     if (signal?.aborted) return unavailable('cancelled');
-    if (timedOut) return unavailable('timeout');
+    if (request.signal.aborted) return unavailable('timeout');
     return { status: 'ok', body };
   } catch (error) {
     if (signal?.aborted) return unavailable('cancelled');
-    if (timedOut || (record(error)?.name === 'TimeoutError')) return unavailable('timeout');
+    if (request.signal.aborted || (record(error)?.name === 'TimeoutError')) return unavailable('timeout');
     return unavailable(error instanceof SyntaxError ? 'invalid-response' : 'network');
   } finally {
-    clearTimeout(timeout);
-    signal?.removeEventListener('abort', abort);
+    request.close();
   }
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import {
-  cityLocalDay, defaultCityIndex, defaultScheduleService, nextScheduleEvent,
+  cityLocalDay, defaultCityIndex, defaultScheduleService, expiredSchedule, nextScheduleEvent,
   shiftLocalDay, type City, type CityId, type CityIndex, type ScheduleResult, type ScheduleService,
 } from '@/lib/time';
 
@@ -65,7 +65,9 @@ export function VerifiedSchedule({ lang, city, service = defaultScheduleService,
   const active = useMemo(() => ({ service, day, key }), [service, day, key]);
   const [response, setResponse] = useState<{ request: typeof active; result: ScheduleResult } | null>(null);
   const [following, setFollowing] = useState<{ request: typeof active; result: ScheduleResult } | null>(null);
-  const result = response?.request === active ? response.result : null;
+  const received = response?.request === active ? response.result : null;
+  const result = received?.status === 'available' && expiredSchedule(received.schedule, clock)
+    ? { status: 'unavailable' as const } : received;
   const tomorrow = following?.request === active && following.result.status === 'available' ? following.result.schedule : undefined;
   const schedule = result?.status === 'available' ? result.schedule : undefined;
   const next = schedule ? nextScheduleEvent(schedule, clock, tomorrow) : null;
