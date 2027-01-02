@@ -135,95 +135,104 @@ export function createScheduleService({
   fetch?: typeof fetch;
   now?: () => Date;
 } = {}): ScheduleService {
-  const service: ScheduleService = {
-    async load(city, day, signal) {
-      const fail = (reason: Unavailable): ScheduleResult => ({ status: 'unavailable', reason });
+  const fail = (reason: Unavailable): ScheduleResult => ({ status: 'unavailable', reason });
+  async function fetchSchedule({
+    city, day, profile, method, url, cacheKey,
+  }: {
+    city: City; day: string; profile: ScheduleProfile; method: string; url: string; cacheKey: string;
+  }, signal: AbortSignal): Promise<ScheduleResult> {
+    const maxAge = profile.cacheMaxAgeMs ?? 0;
+    const available = (body: unknown, fetchedAt: number, saved: boolean): ScheduleResult | null => {
+      const parsed = parseSchedule(body, city, profile, day);
+      if (!parsed || !Number.isFinite(fetchedAt)) return null;
+      return { status: 'available', saved, schedule: {
+        cityId: city.id, day, zone: city.zone, source: profile.source, method,
+        revision: profile.revision, fetchedAt, events: parsed,
+      } };
+    };
+    let cacheAllowed = maxAge > 0;
+    const readSaved = (reason: Unavailable): ScheduleResult => {
       if (signal?.aborted) return fail('cancelled');
-      if (!isLocalDay(day) || !/^\d+$/.test(city.id) || !isIanaZone(city.zone)) return fail('invalid-input');
-      const approved = profiles.filter((profile) => allowedProfile(city, profile));
-      const profile = approved[0];
-      if (approved.length !== 1) return { status: 'held', reason: 'profile-unapproved' };
-      const method = profile.source === 'equran' ? 'equran:' + (profile.endpoint ?? 'shalat') : 'aladhan:' + profile.method;
-      const url = requestUrl(city, day, profile);
-      const cacheKey = 'tr.schedule.v1.' + JSON.stringify([city.id, city.zone, day, method, profile.revision, url]);
-      const maxAge = profile.cacheMaxAgeMs ?? 0;
-      const available = (body: unknown, fetchedAt: number, saved: boolean): ScheduleResult | null => {
-        const parsed = parseSchedule(body, city, profile, day);
-        if (!parsed || !Number.isFinite(fetchedAt)) return null;
-        return { status: 'available', saved, schedule: {
-          cityId: city.id, day, zone: city.zone, source: profile.source, method,
-          revision: profile.revision, fetchedAt, events: parsed,
-        } };
-      };
-      let cacheAllowed = maxAge > 0;
-      const readSaved = (reason: Unavailable): ScheduleResult => {
-        if (signal?.aborted) return fail('cancelled');
-        if (storage && cacheAllowed) {
-          try {
-            const entry = JSON.parse(storage.getItem(cacheKey) ?? 'null');
-            const age = now().getTime() - entry?.fetchedAt;
-            if (typeof entry?.fetchedAt === 'number' && age >= 0 && age < maxAge) {
-              const saved = available(entry.body, entry.fetchedAt, true);
-              if (saved) return saved;
-            }
-          } catch {
-            // An unavailable or malformed local cache cannot make a schedule valid.
-          }
-        }
-        return fail(reason);
-      };
-      let response: Response | undefined;
-      let body: unknown;
-      const deadline = requestDeadline(signal);
-      try {
-        response = await fetcher(url, { method: 'GET', cache: 'no-store', signal: deadline.signal });
-        if (signal?.aborted) return fail('cancelled');
-        if (!response.ok || deadline.signal.aborted) return readSaved('request-failed');
-        if (/\bno-store\b/i.test(response.headers.get('cache-control') ?? '')) {
-          cacheAllowed = false;
-          try {
-            if (storage?.removeItem) storage.removeItem(cacheKey);
-            else if (storage?.getItem(cacheKey) != null) storage.setItem(cacheKey, 'null');
-          } catch {
-            // This request must still bypass storage even if invalidation fails.
-          }
-        }
-        body = await response.json();
-        if (deadline.signal.aborted) return readSaved('request-failed');
-      } catch {
-        return readSaved(response ? 'invalid-response' : 'request-failed');
-      } finally {
-        deadline.close();
-      }
-      if (signal?.aborted) return fail('cancelled');
-      const fetchedAt = now().getTime();
-      const result = available(body, fetchedAt, false);
-      if (!result) return readSaved('invalid-response');
       if (storage && cacheAllowed) {
-        const ageHeader = response.headers.get('age') ?? '0';
-        const ageMs = /^\d+$/.test(ageHeader) ? Number(ageHeader) * 1_000 : 0;
         try {
-          storage.setItem(cacheKey, JSON.stringify({
-            body: minimalCachePayload(body, profile, day), fetchedAt: fetchedAt - ageMs,
-          }));
+          const entry = JSON.parse(storage.getItem(cacheKey) ?? 'null');
+          const age = now().getTime() - entry?.fetchedAt;
+          if (typeof entry?.fetchedAt === 'number' && age >= 0 && age < maxAge) {
+            const saved = available(entry.body, entry.fetchedAt, true);
+            if (saved) return saved;
+          }
         } catch {
-          // A failed cache write does not invalidate the verified network response.
+          // An unavailable or malformed local cache cannot make a schedule valid.
         }
       }
-      return result;
-    },
-  };
+      return fail(reason);
+    };
+    let response: Response | null = null;
+    let body: unknown;
+    const deadline = requestDeadline(signal);
+    let interrupt!: () => void;
+    const interrupted = new Promise<null>((resolve) => { interrupt = () => resolve(null); });
+    deadline.signal.addEventListener('abort', interrupt, { once: true });
+    try {
+      response = await Promise.race([
+        fetcher(url, { method: 'GET', cache: 'no-store', signal: deadline.signal }), interrupted,
+      ]);
+      if (signal.aborted) return fail('cancelled');
+      if (!response?.ok || deadline.signal.aborted) return readSaved('request-failed');
+      if (/\bno-store\b/i.test(response.headers.get('cache-control') ?? '')) {
+        cacheAllowed = false;
+        try {
+          if (storage?.removeItem) storage.removeItem(cacheKey);
+          else if (storage?.getItem(cacheKey) != null) storage.setItem(cacheKey, 'null');
+        } catch {
+          // This request must still bypass storage even if invalidation fails.
+        }
+      }
+      body = await Promise.race([response.json(), interrupted]);
+      if (deadline.signal.aborted) return readSaved('request-failed');
+    } catch {
+      return readSaved(response && !deadline.signal.aborted ? 'invalid-response' : 'request-failed');
+    } finally {
+      deadline.signal.removeEventListener('abort', interrupt);
+      deadline.close();
+    }
+    if (signal?.aborted) return fail('cancelled');
+    const fetchedAt = now().getTime();
+    const result = available(body, fetchedAt, false);
+    if (!result) return readSaved('invalid-response');
+    if (storage && cacheAllowed) {
+      const ageHeader = response.headers.get('age') ?? '0';
+      const ageMs = /^\d+$/.test(ageHeader) ? Number(ageHeader) * 1_000 : 0;
+      try {
+        storage.setItem(cacheKey, JSON.stringify({
+          body: minimalCachePayload(body, profile, day), fetchedAt: fetchedAt - ageMs,
+        }));
+      } catch {
+        // A failed cache write does not invalidate the verified network response.
+      }
+    }
+    return result;
+  }
+
   type Request = { controller: AbortController; result: Promise<ScheduleResult>; readers: number };
   const pending = new Map<string, Request>();
   return {
     async load(city, day, signal) {
-      const cancelled: ScheduleResult = { status: 'unavailable', reason: 'cancelled' };
+      const cancelled = fail('cancelled');
       if (signal?.aborted) return cancelled;
-      const key = JSON.stringify([city, day]);
+      if (!isLocalDay(day) || !/^\d+$/.test(city.id) || !isIanaZone(city.zone)) return fail('invalid-input');
+      const approved = profiles.filter((profile) => allowedProfile(city, profile));
+      if (approved.length !== 1) return { status: 'held', reason: 'profile-unapproved' };
+      const [profile] = approved;
+      const method = profile.source === 'equran' ? 'equran:' + (profile.endpoint ?? 'shalat') : 'aladhan:' + profile.method;
+      const url = requestUrl(city, day, profile);
+      const cacheKey = 'tr.schedule.v1.' + JSON.stringify([city.id, city.zone, day, method, profile.revision, url]);
+      const key = JSON.stringify([cacheKey, profile.cacheMaxAgeMs ?? 0]);
       let request = pending.get(key);
       if (!request) {
         const controller = new AbortController();
-        const result = service.load(city, day, controller.signal).finally(() => {
+        const context = { city: { ...city }, day, profile: { ...profile }, method, url, cacheKey };
+        const result = fetchSchedule(context, controller.signal).finally(() => {
           if (pending.get(key)?.controller === controller) pending.delete(key);
         });
         request = { controller, result, readers: 0 };
@@ -235,11 +244,15 @@ export function createScheduleService({
       return new Promise<ScheduleResult>((resolve, reject) => {
         const cancel = () => {
           if (--shared.readers === 0) {
-            pending.delete(key);
+            if (pending.get(key) === shared) pending.delete(key);
             shared.controller.abort();
           }
           resolve(cancelled);
         };
+        if (signal.aborted) {
+          cancel();
+          return;
+        }
         signal.addEventListener('abort', cancel, { once: true });
         shared.result.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
       });
