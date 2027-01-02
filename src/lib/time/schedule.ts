@@ -143,24 +143,30 @@ export function createScheduleService({
     city: City; day: string; profile: ScheduleProfile; method: string; url: string; cacheKey: string;
   }, signal: AbortSignal): Promise<ScheduleResult> {
     const maxAge = profile.cacheMaxAgeMs ?? 0;
-    const available = (body: unknown, fetchedAt: number, saved: boolean): ScheduleResult | null => {
+    const available = (body: unknown, fetchedAt: number, expiresAt?: number): ScheduleResult | null => {
       const parsed = parseSchedule(body, city, profile, day);
       if (!parsed || !Number.isFinite(fetchedAt)) return null;
-      return { status: 'available', saved, schedule: {
+      return { status: 'available', saved: expiresAt !== undefined, schedule: {
         cityId: city.id, day, zone: city.zone, source: profile.source, method,
         revision: profile.revision, fetchedAt, events: parsed,
-        ...(saved ? { expiresAt: fetchedAt + maxAge } : {}),
+        ...(expiresAt !== undefined ? { expiresAt } : {}),
       } };
     };
     let cacheAllowed = maxAge > 0;
+    let cacheLifetime = maxAge;
+    let ageMs = 0;
     const readSaved = (reason: Unavailable): ScheduleResult => {
       if (signal?.aborted) return fail('cancelled');
       if (storage && cacheAllowed) {
         try {
           const entry = JSON.parse(storage.getItem(cacheKey) ?? 'null');
-          const age = now().getTime() - entry?.fetchedAt;
-          if (typeof entry?.fetchedAt === 'number' && age >= 0 && age < maxAge) {
-            const saved = available(entry.body, entry.fetchedAt, true);
+          const checkedAt = now().getTime();
+          const fetchedAt = entry?.fetchedAt;
+          const storedExpiry = entry?.expiresAt;
+          const expiresAt = Math.min(fetchedAt + maxAge, storedExpiry ?? Infinity);
+          if (Number.isFinite(fetchedAt) && (storedExpiry === undefined || Number.isFinite(storedExpiry)) &&
+            checkedAt >= fetchedAt && checkedAt < expiresAt) {
+            const saved = available(entry.body, fetchedAt, expiresAt);
             if (saved) return saved;
           }
         } catch {
@@ -176,7 +182,13 @@ export function createScheduleService({
       response = await deadline.wait(fetcher(url, { method: 'GET', cache: 'no-store', signal: deadline.signal }));
       if (signal.aborted) return fail('cancelled');
       if (!response?.ok || deadline.signal.aborted) return readSaved('request-failed');
-      if (/\bno-store\b/i.test(response.headers.get('cache-control') ?? '')) {
+      const cacheControl = response.headers.get('cache-control') ?? '';
+      for (const directive of cacheControl.matchAll(/(?:^|,)\s*max-age\s*=\s*"?(\d+)"?(?=\s*(?:,|$))/gi)) {
+        cacheLifetime = Math.min(cacheLifetime, Number(directive[1]) * 1_000);
+      }
+      const ageHeader = response.headers.get('age') ?? '0';
+      ageMs = /^\d+$/.test(ageHeader) ? Number(ageHeader) * 1_000 : 0;
+      if (/(?:^|,)\s*(?:no-store|no-cache)(?=\s*(?:=|,|$))/i.test(cacheControl) || ageMs >= cacheLifetime) {
         cacheAllowed = false;
         try {
           if (storage?.removeItem) storage.removeItem(cacheKey);
@@ -194,14 +206,13 @@ export function createScheduleService({
     }
     if (signal?.aborted) return fail('cancelled');
     const fetchedAt = now().getTime();
-    const result = available(body, fetchedAt, false);
+    const result = available(body, fetchedAt);
     if (!result) return readSaved('invalid-response');
     if (storage && cacheAllowed) {
-      const ageHeader = response.headers.get('age') ?? '0';
-      const ageMs = /^\d+$/.test(ageHeader) ? Number(ageHeader) * 1_000 : 0;
       try {
+        const expiresAt = fetchedAt - ageMs + cacheLifetime;
         storage.setItem(cacheKey, JSON.stringify({
-          body: minimalCachePayload(body, profile, day), fetchedAt: fetchedAt - ageMs,
+          body: minimalCachePayload(body, profile, day), fetchedAt: fetchedAt - ageMs, expiresAt,
         }));
       } catch {
         // A failed cache write does not invalidate the verified network response.

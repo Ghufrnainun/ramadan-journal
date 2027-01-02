@@ -273,3 +273,55 @@ it('stops the dependent countdown at cache expiry on an already open page', asyn
   expect(nextScheduleEvent(cached.schedule, now)?.event).toBe('maghrib');
   expect(nextScheduleEvent(cached.schedule, new Date(now.getTime() + 5000))).toBeNull();
 });
+
+it('requires revalidation before reusing a timetable marked no-cache, even within profile TTL', async () => {
+  const saved = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => { saved.set(key, value); },
+    removeItem: (key: string) => { saved.delete(key); },
+  };
+  const fetch = vi.fn(async () => eqResponse());
+  const options = { profiles: [eqProfile], now: () => now, storage, fetch };
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({ status: 'available' });
+  fetch.mockImplementation(async () => eqResponse({}, {}, { 'Cache-Control': 'no-cache' }));
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({ status: 'available', saved: false });
+  fetch.mockRejectedValue(new TypeError('offline'));
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({ status: 'unavailable' });
+});
+
+it('respects the shorter upstream max-age without forgetting its current Age', async () => {
+  const saved = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => { saved.set(key, value); },
+  };
+  let instant = now.getTime();
+  const fetch = vi.fn(async () => eqResponse({}, {}, { 'Cache-Control': 'public, max-age=10', Age: '8' }));
+  const options = { profiles: [eqProfile], now: () => new Date(instant), storage, fetch };
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({ status: 'available' });
+  fetch.mockRejectedValue(new TypeError('offline'));
+  instant += 1_999;
+  const savedSchedule = await createScheduleService(options).load(city, day);
+  expect(savedSchedule).toMatchObject({ status: 'available', saved: true, schedule: { expiresAt: now.getTime() + 2_000 } });
+  instant += 1;
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({ status: 'unavailable' });
+});
+
+it.each(['10', '11'])('invalidates an older timetable when the latest response has max-age=10 and Age %s', async age => {
+  const saved = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => { saved.set(key, value); },
+    removeItem: (key: string) => { saved.delete(key); },
+  };
+  const fetch = vi.fn(async () => eqResponse());
+  const options = { profiles: [eqProfile], now: () => now, storage, fetch };
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({ status: 'available' });
+  expect(saved.size).toBe(1);
+
+  fetch.mockImplementation(async () => eqResponse({}, {}, { 'Cache-Control': 'max-age=10', Age: age }));
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({ status: 'available', saved: false });
+  fetch.mockRejectedValue(new TypeError('offline'));
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({ status: 'unavailable' });
+});
