@@ -2,7 +2,7 @@
 
 Branch feat/teman-ramadhan-engineering dari origin/feat/teman-ramadhan-planning 4161a23907d4a658f6b8606252adc4833a843c49. Worktree D:/VsCode/ramadan-engineering terpisah. Di workspace awal ada perubahan bun.lockb, package*.json, dokumen API, keputusan K10–13, indeks, validasi, OpenSpec, desain dan state lokal. Dibaca sebagai acuan, tidak disertakan. Fase 01 dan K09 tetap berlaku. Tanpa aktivasi wilayah, materi bersyarat, produksi atau migrasi pengguna.
 
-Status terkini ada di [lanjutan verifikasi](#lanjutan-dari-46e5562) dan [laporan](FINAL-REPORT.md). Tabel awal dan serah terima pertama dipertahankan sebagai riwayat.
+Status terkini ada di [lanjutan verifikasi](#lanjutan-dari-68c91e2) dan [laporan](FINAL-REPORT.md). Tabel awal dan serah terima pertama dipertahankan sebagai riwayat.
 
 ## Pembagian awal
 
@@ -62,3 +62,18 @@ Basis lokal dan remote sebelumnya sama persis pada 46e556237fd055e4c59560b01e7c1
 Revisi kode `f038f1a2ec1d6b2d3c59239314f031f1c15cb690`. Integrasi lokal lulus 162 tes di 26 file, lint, validasi konfigurasi, pemeriksaan akses PostgreSQL dan build. Pengujian browser memakai server loopback, profil sementara dan akun sintetis. A dan C sudah menyerahkan hasil. Sesi B terhenti setelah mengirim hasil pengujian. Utama mengambil alih, memeriksa diff dan menguji ulang. Tidak ada penulis aktif.
 
 Untuk melanjutkan, cocokkan HEAD, status dan SHA remote seperti pada serah terima pertama. Lihat [laporan](FINAL-REPORT.md) untuk perintah verifikasi, bukti dan langkah pemulihan serta [panduan UI](UI-INTEGRATION.md) untuk kontrak pemanggil. SHA dokumentasi, hasil pemeriksaan akhir, push dan CI dicatat di balasan penutup agar tidak membuat siklus commit. Cakupan tersisa menunggu bukti wilayah dan izin edisi, akses OAuth dan backup yang sah, perangkat fisik serta desain. Tidak ada aktivasi otomatis.
+
+## Lanjutan dari 68c91e2
+
+Branch kerja sama dengan origin pada `68c91e279e066346fd6c40edf6b4d15285df12d1` saat masuk. Revisi kode terbaru `d3648ed47fe945c1fdebeb45c502cc8a9d7cdcd2`. Bukti sebelumnya tetap berlaku sebagai riwayat. A, B, C dan auditor independen bekerja di sesi native terpisah. Model utama tetap. Tidak ada penulis yang masih aktif.
+
+| ID | Pemilik dan jalur | Status dan bukti |
+|---|---|---|
+| I1 V01 J2 | A dan utama · src/lib/time | VERIFIED lokal · d0c86f0. Cache jadwal mematuhi batas sumber, umur respons dan keharusan validasi ulang. Cegah penggunaan kembali salinan lama ketika respons terbaru sudah melewati batas. |
+| I5 V06 V06-K10 J5 | A · src/lib/reader | VERIFIED lokal · 5834766. Pembacaan paket uji yang macet mengembalikan timeout atau pembatalan. Distribusi edisi tetap NEEDS_DECISION. |
+| I2 I3 V03 V04 V10 J3–4 J7 | B dan utama · src/lib/private | VERIFIED lokal · 58f455c, 5953d6d. Setelah penghapusan di tab lain, respons sinkronisasi lama tidak mengisi ulang cache, ekspor dan arsip tertunda ditolak. Ekspor tidak memerlukan tulis lokal. Impor identik tidak membuat konflik. |
+| I4 V05 J1 J6 | Utama · Records.tsx, JourneyPage.tsx, src/lib/journey, scripts/browser.mjs | VERIFIED lokal · f5c23b4, d3648ed. Urungkan alasan, reset, dua tab mengedit target dan jeda di tab sendiri lulus di Chromium. Perubahan lama ditolak tanpa membuang teks yang sedang diketik. |
+| I6 V08 J6 | C dan utama · src/test/acceptance/recap-recovery.test.ts, src/lib/journey | VERIFIED lokal · 20cef93. Tiga kegagalan direproduksi. Empat kasus lulus termasuk penolakan rekap jika entri di musim terpilih rusak. |
+| I7 V07 V09 V10 J1–7 | Utama dan auditor · scripts/browser.mjs, tes integrasi dan bukti | TESTED · 182/182 tes di 27 file, lint, typecheck aplikasi, PostgreSQL 18 tabel, build, Chromium dan WebKit lulus. Auditor mengulang 32 tes penyimpanan dan rekap. |
+
+Lihat [laporan](FINAL-REPORT.md) dan [panduan integrasi](UI-INTEGRATION.md). Periksa status, HEAD dan SHA remote sebelum melanjutkan. Verifikasi snapshot akhir, hasil push dan status CI dilaporkan di balasan penutup. Google nyata dan perangkat fisik tetap BLOCKED, wilayah dan hak edisi NEEDS_DECISION, tampilan akhir WAITING_DESIGN. Operasi produksi tetap OUT_OF_SCOPE.
