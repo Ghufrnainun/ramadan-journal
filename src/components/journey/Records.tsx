@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { Lang } from '@/i18n';
-import { activities, type Day, type Entries, type Fasting, type Journey } from '@/lib/journey';
+import { activities, type Day, type Entries, type Fasting, type JournalVersions, type Journey } from '@/lib/journey';
 import { formatFor } from '@/lib/journey/format';
 
 export type Run = (task: () => Promise<unknown>) => Promise<boolean>;
@@ -64,7 +64,7 @@ export function Tracker({ journey, day, entries, lang, run }: Props) {
 
 export function JournalEditor({ journey, day, entries, lang, run, versions, onBeginEdit }: Props & {
   onBeginEdit: () => void;
-  versions: { journal: number | null; draft: number | null };
+  versions: JournalVersions;
 }) {
   const id = lang === 'id';
   const current = entries.draft ?? entries.journal;
@@ -80,7 +80,7 @@ export function JournalEditor({ journey, day, entries, lang, run, versions, onBe
     const done = await run(async () => {
       const value = form.mood ? { text: form.text, mood: form.mood } : { text: form.text };
       if (kind === 'journal') await journey.saveJournal(form.day, value, form.base);
-      else await journey.save(form.day, 'draft', value, form.base.draft);
+      else await journey.saveDraft(form.day, value, form.base);
     });
     if (done) setEdit(undefined);
   }
@@ -97,7 +97,7 @@ export function JournalEditor({ journey, day, entries, lang, run, versions, onBe
       <Button variant="outline" onClick={() => save('draft')}>{id ? 'Simpan draf' : 'Save draft'}</Button>
       {(['draft', 'journal'] as const).map(kind => entries[kind] && <Button key={kind} variant="outline"
         onClick={async () => {
-          if (await run(() => journey.remove(day, kind, form.base[kind]))) setEdit(undefined);
+          if (await run(() => journey.remove(day, kind, form.base[kind], form.base.origin))) setEdit(undefined);
         }}>{kind === 'draft' ? (id ? 'Hapus draf' : 'Delete draft') : (id ? 'Hapus jurnal' : 'Delete journal')}</Button>)}
     </div>
     {edit ? <p role="status">{id ? 'Belum disimpan. Salin tulisan jika gagal.' : 'Unsaved. Copy the text if saving fails.'}</p>

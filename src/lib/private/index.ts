@@ -3,7 +3,7 @@ import { emptyOwner, withOwner, type OwnerData } from './database';
 import {
   PrivateStoreError, type PendingOperation, type PrivateChange, type PrivateErrorCode,
   type PrivateOperation, type PrivateOwner, type PrivateRecord, type PrivateRemote,
-  type PrivateStore, type PrivateSyncResult,
+  type PrivateStatus, type PrivateStore, type PrivateSyncResult,
 } from './types';
 import { toJson, validChange, validKey } from './validation';
 
@@ -59,6 +59,20 @@ export function createPrivateStore({
 
   function inspect<T>(read: (data: OwnerData) => T) {
     return withOwner(databaseName, ownerKey, assertAccess, 'readonly', read);
+  }
+
+  function syncStatus(data: OwnerData): PrivateStatus {
+    const failed = data.pending.filter((item) => item.error !== null).length;
+    const error = data.syncError ?? data.pending.find((item) => item.error)?.error ?? null;
+    return {
+      state: owner.kind === 'guest' ? 'local' : data.conflicts.length ? 'conflict'
+        : error ? 'failed' : data.pending.length || !data.synchronized ? 'pending' : 'synced',
+      pending: data.pending.length,
+      failed,
+      conflicts: data.conflicts.length,
+      error,
+      nextSyncAt: nextSyncAt(data),
+    };
   }
 
   function connection() {
@@ -192,13 +206,14 @@ export function createPrivateStore({
     remove: async (key, expectedVersion) => {
       await mutate(data => write(data, key, null, true, expectedVersion));
     },
-    edit: async changes => {
+    edit: async (changes, expectedOrigin) => {
       if (new Set(changes.map(change => change.key)).size !== changes.length) throw new PrivateStoreError('invalid');
       const edits = changes.map(change => ({
         key: change.key, expected: change.expectedVersion, deleted: 'remove' in change,
         value: 'value' in change ? toJson(change.value) : null,
       }));
       const { origin, applied } = await mutate(data => {
+        if (expectedOrigin !== undefined && data.origin !== expectedOrigin) throw new PrivateStoreError('stale');
         const applied: { before?: PrivateChange; after: PrivateChange }[] = [];
         for (const { key, expected, value, deleted } of edits) {
           validateKey(key);
@@ -272,19 +287,11 @@ export function createPrivateStore({
         return count;
       }, true);
     },
-    status: () => inspect((data) => {
-      const failed = data.pending.filter((item) => item.error !== null).length;
-      const error = data.syncError ?? data.pending.find((item) => item.error)?.error ?? null;
-      return {
-        state: owner.kind === 'guest' ? 'local' : data.conflicts.length ? 'conflict'
-          : error ? 'failed' : data.pending.length || !data.synchronized ? 'pending' : 'synced',
-        pending: data.pending.length,
-        failed,
-        conflicts: data.conflicts.length,
-        error,
-        nextSyncAt: nextSyncAt(data),
-      };
-    }),
+    status: () => inspect(syncStatus),
+    snapshot: () => inspect(data => ({
+      origin: data.records.length ? data.origin : undefined,
+      records: visibleRecords(data), status: syncStatus(data), conflicts: data.conflicts,
+    })),
     sync,
     retry: async () => {
       if (!userId) return;

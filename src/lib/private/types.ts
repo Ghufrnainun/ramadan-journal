@@ -91,7 +91,13 @@ export interface PrivateStore {
   list<T = Json>(prefix?: string): Promise<PrivateRecord<T>[]>;
   put(key: string, value: unknown, expectedVersion?: number | null): Promise<void>;
   remove(key: string, expectedVersion?: number | null): Promise<void>;
-  edit(changes: readonly PrivateEdit[]): Promise<(() => Promise<void>) | null>;
+  snapshot(): Promise<{
+    origin: string | undefined;
+    records: PrivateRecord[];
+    conflicts: PrivateConflict[];
+    status: PrivateStatus;
+  }>;
+  edit(changes: readonly PrivateEdit[], expectedOrigin?: string): Promise<(() => Promise<void>) | null>;
   export(): Promise<PrivateExport>;
   legacy(): Promise<PrivateLegacyArchive>;
   importGuest(confirmed: boolean): Promise<number>;
