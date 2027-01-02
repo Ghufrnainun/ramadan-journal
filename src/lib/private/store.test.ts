@@ -509,6 +509,44 @@ function deferred<T>() {
 
 
 describe('private store across account changes and restarts', () => {
+  it.each(['legacy', 'export'] as const)('rejects a late %s after another tab deletes the owner', async action => {
+    const name = 'deleted-account-late-' + action;
+    const remote = simulatedRemote(new Map());
+    const fetched = deferred<void>();
+    const release = deferred<void>();
+    const slow = account(name, 'account-a', {
+      ...remote,
+      legacy: async () => {
+        fetched.resolve();
+        await release.promise;
+        return { profiles: [{ name: 'Synthetic past owner' }] };
+      },
+    });
+    const other = account(name, 'account-a', remote);
+    await other.put('journal', 'Synthetic private writing');
+    await other.sync();
+    const read = slow[action]();
+    await fetched.promise;
+    await other.deleteAccount(true);
+    release.resolve();
+    await expect(read).rejects.toMatchObject({ code: 'stale' });
+    expect(await slow.list()).toEqual([]);
+  });
+
+  it('keeps owner export read-only when local writes fail', async () => {
+    const store = account('quota-readable-export', 'account-a', simulatedRemote(new Map()));
+    await store.put('journal', 'Synthetic pending writing');
+    const write = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    });
+    try {
+      expect((await store.export()).records).toMatchObject([{ key: 'journal', value: 'Synthetic pending writing' }]);
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   it('does not restore the old account cache when a pull finishes after deletion in another tab', async () => {
     const server = new Map<string, PrivateChange>();
     const remote = simulatedRemote(server);

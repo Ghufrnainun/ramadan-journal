@@ -57,8 +57,9 @@ export function createPrivateStore({
     return value;
   }
 
-  function inspect<T>(read: (data: OwnerData) => T) {
-    return withOwner(databaseName, ownerKey, assertAccess, 'readonly', read);
+  function inspect<T>(read: (data: OwnerData, persistedOrigin: string | undefined) => T) {
+    return withOwner(databaseName, ownerKey, assertAccess, 'readonly',
+      (data, _guest, persistedOrigin) => read(data, persistedOrigin));
   }
 
   function syncStatus(data: OwnerData): PrivateStatus {
@@ -201,12 +202,14 @@ export function createPrivateStore({
 
   async function readFromAccount<T>(read: (session: ReturnType<typeof connection>) => Promise<T>) {
     const session = connection();
+    // A different tab can remove this owner before the SDK emits a sign-out event.
+    const origin = await inspect((_data, persistedOrigin) => persistedOrigin);
     try {
       await session.remote.verify(session.userId);
       assertAccess();
       const result = await read(session);
       assertAccess();
-      return result;
+      return { result, origin };
     } catch (error) {
       notifySessionRejected(error);
       throw error;
@@ -216,7 +219,11 @@ export function createPrivateStore({
   async function legacy() {
     assertAccess();
     if (!userId) return {};
-    return readFromAccount((session) => session.remote.legacy(session.userId));
+    const { result, origin } = await readFromAccount((session) => session.remote.legacy(session.userId));
+    return inspect((_data, current) => {
+      if (origin !== current) throw new PrivateStoreError('stale');
+      return result;
+    });
   }
 
   return {
@@ -264,7 +271,7 @@ export function createPrivateStore({
       });
     },
     export: async () => {
-      const { archive, serverRecords } = userId
+      const { result: { archive, serverRecords }, origin } = userId
         ? await readFromAccount(async (session) => {
           const archive = await session.remote.legacy(session.userId);
           assertAccess();
@@ -272,8 +279,9 @@ export function createPrivateStore({
           if (!Array.isArray(serverRecords) || !serverRecords.every(validChange)) throw new PrivateStoreError('response');
           return { archive, serverRecords };
         })
-        : { archive: {}, serverRecords: [] };
-      return inspect((data) => {
+        : { result: { archive: {}, serverRecords: [] }, origin: undefined };
+      return inspect((data, current) => {
+        if (userId && origin !== current) throw new PrivateStoreError('stale');
         const dirty = new Set([...data.pending, ...data.conflicts].map((item) => item.key));
         const records = new Map(data.records.map((record) => [record.key, record]));
         for (const record of serverRecords) {
@@ -342,9 +350,10 @@ export function createPrivateStore({
       if (expectedRemote !== undefined && !sameRevision(expectedRemote, observed.remote)) {
         throw new PrivateStoreError('stale');
       }
-      const changes = await readFromAccount((session) => session.remote.changes(session.userId));
+      const { result: changes, origin } = await readFromAccount((session) => session.remote.changes(session.userId));
       if (!Array.isArray(changes) || !changes.every(validChange)) throw new PrivateStoreError('response');
       const resolved = await mutate((data) => {
+        if (origin !== data.origin) throw new PrivateStoreError('stale');
         const conflict = data.conflicts.find((item) => item.operationId === operationId);
         if (!conflict || !sameRevision(conflict.remote, observed.remote)) return false;
         const current = changes.find((record) => record.key === conflict.key) ?? null;

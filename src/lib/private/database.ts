@@ -57,7 +57,7 @@ export async function withOwner<T>(
   ownerKey: string,
   canAccess: () => void,
   mode: IDBTransactionMode,
-  update: (data: OwnerData, guest?: OwnerData) => T,
+  update: (data: OwnerData, guest: OwnerData | undefined, persistedOrigin: string | undefined) => T,
   includeGuest = false,
 ): Promise<T> {
   canAccess();
@@ -79,7 +79,7 @@ export async function withOwner<T>(
           canAccess();
           const owner = decodeOwner(request.result);
           const guest = guestRequest && decodeOwner(guestRequest.result);
-          output = update(owner, guest);
+          output = update(owner, guest, request.result === undefined ? undefined : owner.origin);
           if (mode === 'readwrite') objectStore.put(owner, ownerKey);
         } catch (error) {
           failure = error;
