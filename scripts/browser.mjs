@@ -171,6 +171,28 @@ async function crossMidnight(browser) {
     assert.equal(saved[0].value.zone, 'Asia/Jayapura');
     assert.deepEqual(saved[0].value.data, { text: 'Synthetic before midnight', mood: 'Synthetic mood' });
     console.log('City midnight preserved unsaved text and its original day');
+
+    await page.goto(origin + '/reflection?date=2026-02-19');
+    await journal.fill('Synthetic shared draft');
+    await press(page, 'Simpan draf');
+    await see(page, 'Draf tersimpan');
+    const other = await openPage(context);
+    await other.goto(origin + '/reflection?date=2026-02-19');
+    const otherJournal = other.getByLabel('Jurnal pribadi');
+    assert.equal(await otherJournal.inputValue(), 'Synthetic shared draft');
+    await otherJournal.fill('Synthetic local edit');
+    await journal.fill('Synthetic newer draft');
+    await press(page, 'Simpan draf');
+    await page.locator('main[aria-busy=false]').waitFor();
+    await press(other, 'Simpan jurnal');
+    await see(other, 'Catatan berubah.');
+    assert.equal(await otherJournal.inputValue(), 'Synthetic local edit');
+    await other.close();
+    await follow(page, 'Data dan akun');
+    const rows = (await exportData(page, 'Ekspor data pribadi')).records;
+    assert.equal(rows.find(row => row.key.endsWith(':draft')).value.data.text, 'Synthetic newer draft');
+    assert.equal(rows.find(row => row.key.endsWith(':journal')).value.data.text, 'Synthetic before midnight');
+    console.log('Two real tabs preserved the draft and saved journal on a stale publication');
   } finally {
     await context.close();
   }
@@ -206,10 +228,9 @@ async function exercise(engine) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
     if (process.env.PROOF_DIR) await page.screenshot({ path: process.env.PROOF_DIR + '/' + engine.name() + '-held.png', fullPage: true });
-    if (engine === chromium) {
-      await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-      await context.setOffline(true);
-    }
+    console.log(engine.name(), 'service worker support', await page.evaluate(() => 'serviceWorker' in navigator));
+    await page.waitForFunction(() => !!navigator.serviceWorker?.controller);
+    await context.setOffline(true);
     await page.getByLabel('Sedang berpuasa').click();
     await page.waitForFunction(() => document.querySelectorAll('input[type=radio]')[1]?.checked);
     await page.locator('[aria-busy=false]').waitFor();
@@ -244,15 +265,11 @@ async function exercise(engine) {
     await page.locator('[aria-busy=false]').waitFor();
     await press(page, 'English');
     await see(page, 'Private journal');
-    if (engine === chromium) {
-      await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-      await context.setOffline(true);
-      await page.close();
-      page = await openPage(context);
-      await page.goto(origin + '/reflection');
-    } else {
-      await page.reload();
-    }
+    await page.close();
+    page = await openPage(context);
+    await page.goto(origin + '/reflection');
+    assert.equal(await page.evaluate(() => navigator.onLine), false);
+    console.log(engine.name(), 'offline tab reopened');
     const journal = page.getByLabel('Private journal');
     await journal.waitFor();
     assert.equal(await journal.inputValue(), 'Synthetic guest note');
