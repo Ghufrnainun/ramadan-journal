@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import {
   ARABIC_EDITION, defaultReaderService, findReadingTargets, lookupVerse, parseReadingPosition, sameReadingPosition,
   type PassageResult, type ReaderIndex, type ReaderLanguage, type ReaderService, type ReadingPosition, type TranslationEdition,
@@ -43,19 +43,24 @@ export function VerifiedReader({ lang, service = defaultReaderService, position,
   const [query, setQuery] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [catalogueLanguage, setCatalogueLanguage] = useState<ReaderLanguage | null>(null);
-  const [index, setIndex] = useState<ReaderIndex | null>(null);
-  const [loaded, setLoaded] = useState<{ key: string; result: PassageResult } | null>(null);
-  const [catalogue, setCatalogue] = useState<{ lang: ReaderLanguage; editions: TranslationEdition[] } | null>(null);
   const [invalid, setInvalid] = useState(false);
   const parsed = parseReadingPosition(position) ?? start;
   const { surah, ayah } = parsed;
   const editionId = parsed.translationEdition?.id;
   const editionVersion = parsed.translationEdition?.version;
-  const key = JSON.stringify([surah, ayah, editionId, editionVersion, attempt]);
-  const result = loaded?.key === key ? loaded.result : null;
+  const active = useMemo(() => ({ service, attempt }), [service, attempt]);
+  const passageRequest = useMemo(() => ({ active, surah, ayah, editionId, editionVersion }),
+    [active, surah, ayah, editionId, editionVersion]);
+  const catalogueRequest = useMemo(() => ({ active, lang: catalogueLanguage }), [active, catalogueLanguage]);
+  const [indexed, setIndex] = useState<{ request: typeof active; index: ReaderIndex | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ request: typeof passageRequest; result: PassageResult } | null>(null);
+  const [editions, setCatalogue] = useState<{ request: typeof catalogueRequest; editions: TranslationEdition[] } | null>(null);
+  const index = indexed?.request === active ? indexed.index : null;
+  const result = loaded?.request === passageRequest ? loaded.result : null;
+  const catalogue = editions?.request === catalogueRequest ? editions.editions : null;
   const t = words[lang];
   const matches = index ? findReadingTargets(index, query) : [];
-  const activeEditions = catalogue?.lang === catalogueLanguage ? catalogue?.editions ?? [] : [];
+  const activeEditions = catalogue ?? [];
   const currentEdition = editionId && editionVersion ? editionId + '@' + editionVersion : '';
   const bookmarked = bookmarks.some((item) => sameReadingPosition(item, parsed));
   const reference = index ? lookupVerse(index, surah, ayah) : null;
@@ -63,32 +68,44 @@ export function VerifiedReader({ lang, service = defaultReaderService, position,
 
   useEffect(() => {
     const request = new AbortController();
-    service.loadIndex(request.signal).then((response) => {
-      if (!request.signal.aborted) setIndex(response.status === 'available' ? response.index : null);
-    });
+    const accept = (index: ReaderIndex | null) => {
+      if (!request.signal.aborted) setIndex({ request: active, index });
+    };
+    void active.service.loadIndex(request.signal).then(
+      (response) => accept(response.status === 'available' ? response.index : null),
+      () => accept(null),
+    );
     return () => request.abort();
-  }, [service, attempt]);
+  }, [active]);
 
   useEffect(() => {
     const request = new AbortController();
+    const { active, surah, ayah, editionId, editionVersion } = passageRequest;
     const next: ReadingPosition = { surah, ayah, arabicEdition: ARABIC_EDITION };
     if (editionId && editionVersion) next.translationEdition = { id: editionId, version: editionVersion };
-    void service.loadPassage(next, request.signal).then((response) => {
-      if (!request.signal.aborted) setLoaded({ key, result: response });
+    const accept = (result: PassageResult) => {
+      if (!request.signal.aborted) setLoaded({ request: passageRequest, result });
+    };
+    void active.service.loadPassage(next, request.signal).then(accept, () => {
+      const failure = { status: 'unavailable', reason: 'http' } as const;
+      accept({ position: next, reference: null, arabic: failure, translation: next.translationEdition ? failure : { status: 'none' } });
     });
     return () => request.abort();
-  }, [ayah, editionId, editionVersion, key, service, surah]);
+  }, [passageRequest]);
 
   useEffect(() => {
-    if (!catalogueLanguage) return;
+    const { active, lang } = catalogueRequest;
+    if (!lang) return;
     const request = new AbortController();
-    void service.listEditions(catalogueLanguage, request.signal).then((response) => {
-      if (!request.signal.aborted) {
-        setCatalogue({ lang: catalogueLanguage, editions: response.status === 'available' ? response.editions : [] });
-      }
-    });
+    const accept = (editions: TranslationEdition[]) => {
+      if (!request.signal.aborted) setCatalogue({ request: catalogueRequest, editions });
+    };
+    void active.service.listEditions(lang, request.signal).then(
+      (response) => accept(response.status === 'available' ? response.editions : []),
+      () => accept([]),
+    );
     return () => request.abort();
-  }, [catalogueLanguage, service, attempt]);
+  }, [catalogueRequest]);
 
   function open(surah: number, ayah: number) {
     const next = parseReadingPosition({ ...parsed, surah, ayah });
@@ -182,7 +199,7 @@ export function VerifiedReader({ lang, service = defaultReaderService, position,
           <option value={currentEdition}>{editionId} · {editionVersion}</option>}
         {activeEditions.map((item) => <option key={item.id} value={item.id + '@' + item.version}>{item.title} · {item.version}</option>)}
       </select>}
-      {catalogueLanguage && catalogue?.lang === catalogueLanguage && !activeEditions.length &&
+      {catalogue && !catalogue.length &&
         <p role="status">{t.editionMissing}</p>}
     </div>
     {!result ? <p role="status">{t.loading}</p> : <>

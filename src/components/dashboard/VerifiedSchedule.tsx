@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import {
-  cityLocalDay, createScheduleSelection, defaultCityIndex, defaultScheduleService, nextScheduleEvent,
+  cityLocalDay, defaultCityIndex, defaultScheduleService, nextScheduleEvent,
   shiftLocalDay, type City, type CityId, type CityIndex, type ScheduleResult, type ScheduleService,
 } from '@/lib/time';
 
@@ -60,13 +60,13 @@ export function VerifiedSchedule({ lang, city, service = defaultScheduleService,
 }) {
   const [clock, setClock] = useState(now);
   const [attempt, setAttempt] = useState(0);
-  const [response, setResponse] = useState<{ key: string; result: ScheduleResult } | null>(null);
-  const [following, setFollowing] = useState<{ key: string; result: ScheduleResult } | null>(null);
-  const selection = useMemo(() => createScheduleSelection(service), [service]);
   const day = city ? cityLocalDay(clock, city.zone) : '';
-  const key = city ? JSON.stringify([city.id, city.zone, day, attempt]) : '';
-  const result = response?.key === key ? response.result : null;
-  const tomorrow = following?.key === key && following.result.status === 'available' ? following.result.schedule : undefined;
+  const key = city ? JSON.stringify([city.id, city.zone, city.country, city.latitude, city.longitude, day, attempt]) : '';
+  const active = useMemo(() => ({ service, day, key }), [service, day, key]);
+  const [response, setResponse] = useState<{ request: typeof active; result: ScheduleResult } | null>(null);
+  const [following, setFollowing] = useState<{ request: typeof active; result: ScheduleResult } | null>(null);
+  const result = response?.request === active ? response.result : null;
+  const tomorrow = following?.request === active && following.result.status === 'available' ? following.result.schedule : undefined;
   const schedule = result?.status === 'available' ? result.schedule : undefined;
   const next = schedule ? nextScheduleEvent(schedule, clock, tomorrow) : null;
   const needTomorrow = Boolean(schedule && !nextScheduleEvent(schedule, clock));
@@ -79,20 +79,27 @@ export function VerifiedSchedule({ lang, city, service = defaultScheduleService,
 
   useEffect(() => {
     if (!city) return;
-    void selection.select(city, day).then((current) => {
-      if (current) setResponse({ key, result: current });
-    });
-    return () => selection.cancel();
-  }, [city, day, key, selection]);
+    const request = new AbortController();
+    const accept = (result: ScheduleResult) => {
+      if (!request.signal.aborted) setResponse({ request: active, result });
+    };
+    void active.service.load(city, active.day, request.signal).then(
+      accept, () => accept({ status: 'unavailable', reason: 'request-failed' }),
+    );
+    return () => request.abort();
+  }, [city, active]);
 
   useEffect(() => {
     if (!city || !needTomorrow) return;
     const request = new AbortController();
-    void service.load(city, shiftLocalDay(day, 1), request.signal).then((current) => {
-      if (!request.signal.aborted) setFollowing({ key, result: current });
-    });
+    const accept = (result: ScheduleResult) => {
+      if (!request.signal.aborted) setFollowing({ request: active, result });
+    };
+    void active.service.load(city, shiftLocalDay(active.day, 1), request.signal).then(
+      accept, () => accept({ status: 'unavailable', reason: 'request-failed' }),
+    );
     return () => request.abort();
-  }, [city, day, key, needTomorrow, service]);
+  }, [city, active, needTomorrow]);
 
   const t = text[lang];
   return <Card>
