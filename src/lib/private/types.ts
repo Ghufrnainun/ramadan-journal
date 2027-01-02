@@ -95,7 +95,7 @@ export interface PrivateStore {
   sync(): Promise<void>;
   retry(): Promise<void>;
   conflicts(): Promise<PrivateConflict[]>;
-  resolve(operationId: string, choice: 'local' | 'remote'): Promise<void>;
+  resolve(operationId: string, choice: 'local' | 'remote', expectedRemote?: PrivateChange | null): Promise<void>;
   subscribe(handler: () => void): () => void;
   clearLocal(confirmed: boolean): Promise<void>;
   deleteAccount(confirmed: boolean): Promise<{ deleted: boolean; retention: 'unverified' }>;

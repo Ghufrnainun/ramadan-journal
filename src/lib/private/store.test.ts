@@ -273,3 +273,236 @@ function simulatedRemote(changes: Map<string, PrivateChange>): PrivateRemote {
     }),
   };
 }
+
+
+describe('shared tab synchronization', () => {
+  it('keeps acknowledged operations synced when another tab loses its late response', async () => {
+    const server = new Map<string, PrivateChange>();
+    const remote = simulatedRemote(server);
+    const sent = deferred<string>();
+    const response = deferred<void>();
+    const slow = account('late-apply', 'account-a', {
+      ...remote,
+      apply: async (owner, operations) => {
+        await remote.apply(owner, operations);
+        sent.resolve(operations[0].id);
+        await response.promise;
+        throw new PrivateStoreError('unavailable');
+      },
+    });
+    const fast = account('late-apply', 'account-a', remote);
+    await slow.put('journal', { text: 'committed' });
+    const late = slow.sync().catch((error: unknown) => error);
+    const opId = await sent.promise;
+    const apply = vi.spyOn(remote, 'apply');
+    await fast.sync();
+    expect(apply.mock.calls[0][1].map(({ id }) => id)).toEqual([opId]);
+    response.resolve();
+    await late;
+
+    expect(await fast.status()).toMatchObject({ state: 'synced', pending: 0, failed: 0, error: null });
+    expect(server.get('journal')).toMatchObject({ value: { text: 'committed' }, version: 1 });
+  });
+
+  it('does not replace a successful refresh with a pull failure from an older tab', async () => {
+    const remote = simulatedRemote(new Map());
+    const reached = deferred<void>();
+    const reply = deferred<void>();
+    const slow = account('late-pull', 'account-a', {
+      ...remote,
+      changes: async () => {
+        reached.resolve();
+        await reply.promise;
+        throw new PrivateStoreError('unavailable');
+      },
+    });
+    const fast = account('late-pull', 'account-a', remote);
+    const late = slow.sync().catch((error: unknown) => error);
+    await reached.promise;
+    await fast.sync();
+    reply.resolve();
+    await late;
+    expect(await fast.status()).toMatchObject({ state: 'synced', error: null, nextSyncAt: null });
+  });
+
+
+  it('ignores an older conflict read after a second tab has refreshed the remote choice', async () => {
+    const server = new Map<string, PrivateChange>();
+    const remote = simulatedRemote(server);
+    const first = account('conflict-order-server', 'account-a', remote);
+    const fast = account('conflict-order-tabs', 'account-a', remote);
+    const reached = deferred<void>();
+    const reply = deferred<void>();
+    const slow = account('conflict-order-tabs', 'account-a', {
+      ...remote,
+      changes: async (owner) => {
+        const snapshot = await remote.changes(owner);
+        reached.resolve();
+        await reply.promise;
+        return snapshot;
+      },
+    });
+
+    await first.put('journal', 'baseline');
+    await first.sync();
+    await fast.sync();
+    await first.put('journal', 'remote second');
+    await first.sync();
+    await fast.put('journal', 'draft');
+    await fast.sync();
+    const [{ operationId }] = await fast.conflicts();
+
+    const late = slow.resolve(operationId, 'remote').catch((error: unknown) => error);
+    await reached.promise;
+    await first.put('journal', 'remote third');
+    await first.sync();
+    await expect(fast.resolve(operationId, 'remote')).rejects.toMatchObject({ code: 'stale' });
+    reply.resolve();
+    expect(await late).toMatchObject({ code: 'stale' });
+    expect(await fast.conflicts()).toMatchObject([{ operationId, remote: { value: 'remote third', version: 3 } }]);
+  });
+
+  it('refuses to resolve a remote version that changed after a tab rendered it', async () => {
+    const server = new Map<string, PrivateChange>();
+    const remote = simulatedRemote(server);
+    const first = account('observed-server', 'account-a', remote);
+    const fast = account('observed-tabs', 'account-a', remote);
+    const slow = account('observed-tabs', 'account-a', remote);
+    await first.put('journal', 'first server version');
+    await first.sync();
+    await slow.put('journal', 'local choice');
+    await slow.sync();
+    const [shown] = await slow.conflicts();
+
+    await first.put('journal', 'second server version');
+    await first.sync();
+    await expect(fast.resolve(shown.operationId, 'local', shown.remote)).rejects.toMatchObject({ code: 'stale' });
+    await expect(slow.resolve(shown.operationId, 'local', shown.remote)).rejects.toMatchObject({ code: 'stale' });
+    expect(await slow.status()).toMatchObject({ pending: 0, conflicts: 1 });
+    const [updated] = await slow.conflicts();
+    await slow.resolve(updated.operationId, 'local', updated.remote);
+    await slow.sync();
+    expect(server.get('journal')).toMatchObject({ value: 'local choice', version: 3 });
+  });
+
+
+  it('keeps another owner isolated while the prior account has an unacknowledged write', async () => {
+    const server = new Map<string, PrivateChange>();
+    const remote = simulatedRemote(server);
+    const sent = deferred<void>();
+    const reply = deferred<void>();
+    let active = true;
+    const first = createPrivateStore({
+      owner: { kind: 'account', userId: 'account-a' }, databaseName: 'sync-rebind',
+      canAccess: () => active,
+      remote: {
+        ...remote,
+        apply: async (owner, operations) => {
+          const result = await remote.apply(owner, operations);
+          sent.resolve();
+          await reply.promise;
+          return result;
+        },
+      },
+    });
+    await first.put('journal', 'only A');
+    const sync = first.sync().catch((error: unknown) => error);
+    await sent.promise;
+    active = false;
+    const second = account('sync-rebind', 'account-b');
+    expect(await second.read('journal')).toBeNull();
+    await second.put('journal', 'only B');
+    reply.resolve();
+    expect(await sync).toMatchObject({ code: 'inactive' });
+    expect(await second.read('journal')).toMatchObject({ value: 'only B' });
+    const reopened = account('sync-rebind', 'account-a', remote);
+    expect(await reopened.status()).toMatchObject({ pending: 1 });
+    await reopened.retry();
+    expect(await reopened.status()).toMatchObject({ pending: 0 });
+    expect(server.get('journal')).toMatchObject({ value: 'only A', version: 1 });
+  });
+
+  it('preserves queued resolutions when a second local version is kept before the first is acknowledged', async () => {
+    const server = new Map<string, PrivateChange>();
+    const remote = simulatedRemote(server);
+    const first = account('ordered-resolution-server', 'account-a', remote);
+    const leftTab = account('ordered-resolution-tabs', 'account-a', remote);
+    const rightTab = account('ordered-resolution-tabs', 'account-a', remote);
+    await first.put('journal', 'baseline');
+    await first.sync();
+    await leftTab.sync();
+
+    await first.put('journal', 'server revision');
+    await first.sync();
+    await leftTab.put('journal', 'first local');
+    await rightTab.put('journal', 'second local');
+    await leftTab.sync();
+    const conflicts = await rightTab.conflicts();
+    expect(conflicts.map(({ local }) => local.value)).toEqual(['first local', 'second local']);
+
+    await leftTab.resolve(conflicts[0].operationId, 'local');
+    await rightTab.resolve(conflicts[1].operationId, 'local');
+    expect((await leftTab.status()).pending).toBe(2);
+    const apply = vi.spyOn(remote, 'apply');
+    await rightTab.sync();
+    expect(apply.mock.calls.flatMap(([, operations]) =>
+      operations.map(({ value, baseVersion }) => ({ value, baseVersion })))).toEqual([
+      { value: 'first local', baseVersion: 2 },
+      { value: 'second local', baseVersion: 3 },
+    ]);
+    expect(await leftTab.read('journal')).toMatchObject({ value: 'second local', version: 4 });
+    expect(await rightTab.status()).toMatchObject({ pending: 0, conflicts: 0, state: 'synced' });
+  });
+
+  it('keeps an operation pending when a claimed conflict matches its base version', async () => {
+    const remote = simulatedRemote(new Map());
+    remote.apply = async (_owner, operations) =>
+      operations.map(({ id }) => ({ id, status: 'conflict', record: null }));
+    const store = account('contradictory-conflict', 'account-a', remote);
+    await store.put('journal', 'new local draft');
+    await expect(store.sync()).rejects.toMatchObject({ code: 'response' });
+    expect(await store.status()).toMatchObject({ pending: 1, conflicts: 0, error: 'response' });
+  });
+
+
+  it('caps transient retries and reopens the existing operation on explicit retry', async () => {
+    const clock = vi.spyOn(Date, 'now');
+    let now = new Date('2027-02-08T10:00:00Z').getTime();
+    clock.mockImplementation(() => now);
+    try {
+      const remote = simulatedRemote(new Map());
+      const ids = new Set<string>();
+      let fail = true;
+      let attempts = 0;
+      const apply = remote.apply;
+      remote.apply = async (userId, operations) => {
+        attempts += 1;
+        ids.add(operations[0].id);
+        if (fail) throw new PrivateStoreError('unavailable');
+        return apply(userId, operations);
+      };
+      const store = account('limit-retry', 'account-a', remote);
+      await store.put('journal', 'pending');
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        await expect(store.sync()).rejects.toMatchObject({ code: 'unavailable' });
+        now += 60_001;
+      }
+      await store.sync();
+      expect(attempts).toBe(8);
+      expect(await store.status()).toMatchObject({ pending: 1, failed: 1, nextSyncAt: null });
+      fail = false;
+      await store.retry();
+      expect(attempts).toBe(9);
+      expect(ids.size).toBe(1);
+      expect(await store.status()).toMatchObject({ pending: 0, state: 'synced' });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((finish) => { resolve = finish; });
+  return { promise, resolve };
+}

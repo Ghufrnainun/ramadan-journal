@@ -67,7 +67,7 @@ export function Account({ store, conflicts, lang, run }: {
         <legend>{id ? 'Pilih versi yang disimpan' : 'Choose which version to keep'} · {conflict.key}</legend>
         {(['local', 'remote'] as const).map(choice => <div key={choice}>
           <pre className="whitespace-pre-wrap break-words">{JSON.stringify(conflict[choice]?.value ?? null, null, 2)}</pre>
-          <Button variant="outline" onClick={() => run(() => store.resolve(conflict.operationId, choice))}>
+          <Button variant="outline" onClick={() => run(() => store.resolve(conflict.operationId, choice, conflict.remote))}>
             {choice === 'local' ? (id ? 'Pilih lokal' : 'Keep local') : (id ? 'Pilih server' : 'Keep server')}
           </Button>
         </div>)}

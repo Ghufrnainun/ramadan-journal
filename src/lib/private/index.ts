@@ -15,6 +15,7 @@ interface StoreOptions {
   canAccess?: () => boolean;
   remote?: PrivateRemote;
   afterAccountDeletion?: () => Promise<void>;
+  onSessionRejected?: () => void;
 }
 
 const MAX_ATTEMPTS = 8;
@@ -27,6 +28,7 @@ export function createPrivateStore({
   canAccess = () => true,
   remote,
   afterAccountDeletion,
+  onSessionRejected,
 }: StoreOptions): PrivateStore {
   const owner = Object.freeze({ ...initialOwner });
   const userId = owner.kind === 'account' ? owner.userId : null;
@@ -86,32 +88,27 @@ export function createPrivateStore({
   }
 
   async function runSync() {
-    if (!await inspect((data) => data.syncAttempts < MAX_ATTEMPTS && data.syncAfter <= Date.now())) return;
+    const { allowed, lastSyncId } = await inspect((data) => ({
+      allowed: data.syncAttempts < MAX_ATTEMPTS && data.syncAfter <= Date.now(),
+      lastSyncId: data.lastSyncId,
+    }));
+    if (!allowed) return;
     const session = connection();
+    let submitted: Set<string> | null = null;
     try {
       await session.remote.verify(session.userId);
       assertAccess();
       while (true) {
         const batch = await inspect(selectBatch);
         if (!batch.length) break;
-        let results: PrivateSyncResult[];
-        try {
-          results = await session.remote.apply(session.userId, batch.map(pendingOperation));
-          assertAccess();
-          validateResults(batch, results);
-        } catch (error) {
-          const syncError = normalizeError(error);
-          if (!transient.has(syncError.code)) throw syncError;
-          await mutate((data) => recordFailure(data, batch, syncError));
-          throw syncError;
-        }
-        const acknowledged = await mutate((data) => acknowledge(data, batch, results));
+        submitted = new Set(batch.map((entry) => entry.id));
+        const results = await session.remote.apply(session.userId, batch.map(pendingOperation));
+        assertAccess();
+        validateResults(batch, results);
+        await mutate((data) => acknowledge(data, batch, results));
         // An older intermediary may return a partial response. Unacknowledged work stays queued.
-        if (acknowledged < batch.length) {
-          const error = new PrivateStoreError('response');
-          await mutate((data) => recordFailure(data, batch, error));
-          throw error;
-        }
+        if (results.length < batch.length) throw new PrivateStoreError('response');
+        submitted = null;
       }
 
       const changes = await session.remote.changes(session.userId);
@@ -119,7 +116,7 @@ export function createPrivateStore({
       if (!Array.isArray(changes) || !changes.every(validChange)) throw new PrivateStoreError('response');
       const changed = await withOwner(databaseName, ownerKey, assertAccess, 'readwrite', (data) => {
         const dirty = new Set([...data.pending, ...data.conflicts].map((item) => item.key));
-        let changed = !data.synchronized || data.syncError !== null;
+        let changed = false;
         for (const record of changes) {
           if (dirty.has(record.key)) continue;
           const current = data.records.find((item) => item.key === record.key);
@@ -128,22 +125,35 @@ export function createPrivateStore({
             merge(data, record);
           }
         }
-        data.syncError = null;
-        data.synchronized = true;
-        data.syncAttempts = 0;
-        data.syncAfter = 0;
+        if (data.lastSyncId === lastSyncId) {
+          changed ||= !data.synchronized || data.syncError !== null;
+          data.lastSyncId = crypto.randomUUID();
+          data.syncError = null;
+          data.synchronized = true;
+          data.syncAttempts = 0;
+          data.syncAfter = 0;
+        }
         return changed;
       });
       if (changed) publish();
     } catch (error) {
       const syncError = normalizeError(error);
-      await mutate((data) => {
+      const rejected = await mutate((data) => {
+        // Another tab may already have acknowledged this exact submission.
+        if (submitted) {
+          if (!data.pending.some((op) => submitted?.has(op.id))) return;
+        } else if (data.lastSyncId !== lastSyncId) {
+          return;
+        }
         data.syncError = syncError.code;
         if (transient.has(syncError.code)) {
+          if (submitted) recordFailure(data, submitted, syncError);
           data.syncAfter = Date.now() + backoff(data.syncAttempts, syncError);
           data.syncAttempts += 1;
         }
+        return syncError.code === 'session';
       });
+      if (rejected) onSessionRejected?.();
       throw syncError;
     }
   }
@@ -252,15 +262,20 @@ export function createPrivateStore({
       await sync();
     },
     conflicts: () => inspect((data) => data.conflicts),
-    resolve: async (operationId, choice) => {
+    resolve: async (operationId, choice, expectedRemote) => {
       if (choice !== 'local' && choice !== 'remote') throw new PrivateStoreError('invalid');
+      const observed = await inspect((data) => data.conflicts.find((item) => item.operationId === operationId));
+      if (!observed) throw new PrivateStoreError('invalid');
+      if (expectedRemote !== undefined && !sameRevision(expectedRemote, observed.remote)) {
+        throw new PrivateStoreError('stale');
+      }
       const session = connection();
       await session.remote.verify(session.userId);
       const changes = await session.remote.changes(session.userId);
       if (!Array.isArray(changes) || !changes.every(validChange)) throw new PrivateStoreError('response');
       const resolved = await mutate((data) => {
         const conflict = data.conflicts.find((item) => item.operationId === operationId);
-        if (!conflict) throw new PrivateStoreError('invalid');
+        if (!conflict || !sameRevision(conflict.remote, observed.remote)) return false;
         const current = changes.find((record) => record.key === conflict.key) ?? null;
         if (!sameRevision(current, conflict.remote)) {
           data.conflicts = data.conflicts.map((item) => item.key === conflict.key ? { ...item, remote: current } : item);
@@ -389,6 +404,7 @@ function validateResults(batch: PendingOperation[], results: PrivateSyncResult[]
     if (!op || !['applied', 'conflict'].includes(result.status)
       || (result.record === null ? result.status === 'applied'
         : !validChange(result.record) || result.record.key !== op.key)
+      || (result.status === 'conflict' && (result.record?.version ?? 0) === op.baseVersion)
       || (result.status === 'applied' && (result.record.version !== op.baseVersion + 1
         || result.record.deleted !== op.deleted || !sameValue(result.record.value, op.value)))) {
       throw new PrivateStoreError('response');
@@ -417,11 +433,9 @@ function acknowledge(data: OwnerData, batch: PendingOperation[], results: Privat
     }
     return !applied.has(op.id);
   });
-  return results.length;
 }
 
-function recordFailure(data: OwnerData, batch: PendingOperation[], error: PrivateStoreError) {
-  const failed = new Set(batch.map((entry) => entry.id));
+function recordFailure(data: OwnerData, failed: Set<string>, error: PrivateStoreError) {
   data.pending = data.pending.map((op) => {
     if (!failed.has(op.id)) return op;
     const attempts = op.attempts + 1;

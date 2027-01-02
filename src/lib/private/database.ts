@@ -10,6 +10,7 @@ export interface OwnerData {
   synchronized: boolean;
   syncError: PrivateErrorCode | null;
   syncAttempts: number;
+  lastSyncId?: string;
   syncAfter: number;
   records: PrivateChange[];
   pending: PendingOperation[];
@@ -108,6 +109,7 @@ function decodeOwner(value: unknown): OwnerData {
   if (data.schemaVersion !== 1 || typeof data.origin !== 'string'
     || typeof data.synchronized !== 'boolean' || !validError(data.syncError)
     || !validVersion(data.syncAttempts) || !validVersion(data.syncAfter)
+    || (data.lastSyncId !== undefined && typeof data.lastSyncId !== 'string')
     || !Array.isArray(data.records) || !data.records.every(validChange)
     || !Array.isArray(data.pending) || !data.pending.every(validPending)
     || !Array.isArray(data.conflicts) || !data.conflicts.every(validConflict)
