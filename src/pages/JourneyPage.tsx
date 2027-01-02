@@ -145,7 +145,10 @@ export default function JourneyPage({ store, periods = unapproved }: {
         </label>}
         {!switching && <>
           {path === 'tracker' && <Tracker key={day.date} {...props} />}
-          {path === 'reflection' && <JournalEditor key={day.date} {...props} versions={versions} />}
+          {path === 'reflection' && <JournalEditor key={day.date} {...props} versions={versions}
+            onBeginEdit={() => {
+              if (selected !== day.date) setQuery({ date: day.date }, { replace: true });
+            }} />}
           {path === 'goals' && <Goals key={day.date} {...props} goals={data.goals} />}
         </>}
         {path === 'quran' && <Reading store={store} lang={lang} run={run} />}

@@ -136,6 +136,46 @@ async function measureStartup() {
   }
 }
 
+async function crossMidnight(browser) {
+  const context = await browser.newContext({ timezoneId: 'America/Los_Angeles', permissions: [] });
+  await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+  try {
+    const page = await openPage(context);
+    await page.clock.setFixedTime(new Date('2026-02-19T14:59:00Z'));
+    await page.goto(origin + '/dashboard');
+    await page.getByLabel('Cari kota').fill('Jayapura');
+    await page.getByRole('button', { name: /Jayapura/ }).first().click();
+    await see(page, 'Asia/Jayapura');
+    await follow(page, 'Jurnal');
+    const date = page.getByLabel('Tanggal catatan');
+    const journal = page.getByLabel('Jurnal pribadi');
+    await journal.fill('Synthetic before midnight');
+    await page.getByLabel('Suasana hati (opsional)').fill('Synthetic mood');
+    assert.equal(await date.inputValue(), '2026-02-19');
+    await page.clock.setFixedTime(new Date('2026-02-19T15:01:00Z'));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForFunction(() => document.querySelector('input[type=date]')?.value === '2026-02-20' ||
+      new URL(location.href).searchParams.get('date') === '2026-02-19');
+    assert.equal(await date.inputValue(), '2026-02-19');
+    assert.equal(await journal.inputValue(), 'Synthetic before midnight');
+    await press(page, 'Simpan jurnal');
+    await page.locator('main[aria-busy=false]').waitFor();
+    await follow(page, 'Hari ini');
+    await follow(page, 'Jurnal');
+    assert.equal(await date.inputValue(), '2026-02-20');
+    assert.equal(await journal.inputValue(), '');
+    await follow(page, 'Data dan akun');
+    const saved = (await exportData(page, 'Ekspor data pribadi')).records.filter(row => row.key.endsWith(':journal'));
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].key, 'day:2026-02-19:journal');
+    assert.equal(saved[0].value.zone, 'Asia/Jayapura');
+    assert.deepEqual(saved[0].value.data, { text: 'Synthetic before midnight', mood: 'Synthetic mood' });
+    console.log('City midnight preserved unsaved text and its original day');
+  } finally {
+    await context.close();
+  }
+}
+
 async function exercise(engine) {
   const browser = await engine.launch();
   const context = await browser.newContext({
@@ -143,9 +183,10 @@ async function exercise(engine) {
     timezoneId: 'America/Los_Angeles', reducedMotion: 'reduce', permissions: [], acceptDownloads: true,
   });
   await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
-  const start = performance.now();
   let page = await openPage(context);
   try {
+    if (engine === chromium) await crossMidnight(browser);
+    const start = performance.now();
     await page.goto(origin + '/dashboard');
     await see(page, 'Tamu · Di perangkat ini');
     console.log(engine.name(), browser.version(), 'first guest ready ms', Math.round(performance.now() - start));

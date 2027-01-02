@@ -62,20 +62,26 @@ export function Tracker({ journey, day, entries, lang, run }: Props) {
   </>;
 }
 
-export function JournalEditor({ journey, day, entries, lang, run, versions }: Props & {
+export function JournalEditor({ journey, day, entries, lang, run, versions, onBeginEdit }: Props & {
+  onBeginEdit: () => void;
   versions: { journal: number | null; draft: number | null };
 }) {
   const id = lang === 'id';
   const current = entries.draft ?? entries.journal;
-  const [edit, setEdit] = useState<{ text: string; mood: string; base: typeof versions }>();
-  const form = edit ?? { text: current?.text ?? '', mood: current?.mood ?? '', base: versions };
+  const [edit, setEdit] = useState<{ day: Day; text: string; mood: string; base: typeof versions }>();
+  const form = edit ?? { day, text: current?.text ?? '', mood: current?.mood ?? '', base: versions };
+
+  function update(field: 'text' | 'mood', value: string) {
+    if (!edit) onBeginEdit();
+    setEdit({ ...form, [field]: value });
+  }
 
   async function save(kind: 'draft' | 'journal') {
     const done = await run(async () => {
       const value = form.mood ? { text: form.text, mood: form.mood } : { text: form.text };
-      await journey.save(day, kind, value, form.base[kind]);
+      await journey.save(form.day, kind, value, form.base[kind]);
       if (kind === 'journal' && form.base.draft !== null) {
-        await journey.discardDraft(day, form.base.draft);
+        await journey.discardDraft(form.day, form.base.draft);
       }
     });
     if (done) setEdit(undefined);
@@ -83,10 +89,10 @@ export function JournalEditor({ journey, day, entries, lang, run, versions }: Pr
 
   return <div className="space-y-3">
     <label className="block">{id ? 'Jurnal pribadi' : 'Private journal'}
-      <Textarea rows={6} value={form.text} onChange={e => setEdit({ ...form, text: e.target.value })} />
+      <Textarea rows={6} value={form.text} onChange={e => update('text', e.target.value)} />
     </label>
     <label className="block">{id ? 'Suasana hati (opsional)' : 'Mood (optional)'}
-      <Input value={form.mood} onChange={e => setEdit({ ...form, mood: e.target.value })} />
+      <Input value={form.mood} onChange={e => update('mood', e.target.value)} />
     </label>
     <div className="flex flex-wrap gap-2">
       <Button disabled={!form.text.trim()} onClick={() => save('journal')}>{id ? 'Simpan jurnal' : 'Save journal'}</Button>
