@@ -17,6 +17,8 @@ const identities = [ownerA, ownerB].map((id, i) => ({
 }));
 const anon = randomUUID();
 let upgraded = false;
+let corruptUpdate = false;
+let brokenAssets = 0;
 let interrupt = false;
 let rejectLogout = false;
 let expired = false;
@@ -67,10 +69,15 @@ const server = createServer(async (req, res) => {
       res.writeHead(404).end();
       return;
     }
+    if (corruptUpdate && file.startsWith('/assets/') && file.endsWith('.js')) {
+      brokenAssets++;
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<html></html>');
+      return;
+    }
     let content = await readFile(new URL('../dist' + file, import.meta.url));
-    if (file === '/sw.js' && upgraded) {
+    if (file === '/sw.js' && (upgraded || corruptUpdate)) {
       const source = content.toString();
-      content = source.replace(/("revision":")([^"]+)/, '$1update-$2');
+      content = source.replace(/("revision":")([^"]+)/, corruptUpdate ? '$1broken-$2' : '$1update-$2');
       assert.notEqual(content, source);
     }
     res.setHeader('Content-Security-Policy', csp);
@@ -199,6 +206,49 @@ async function crossMidnight(browser) {
   }
 }
 
+async function checkFailedUpdate(page) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors');
+    assert.deepEqual(installabilityErrors, []);
+  } finally {
+    await cdp.detach();
+  }
+
+  corruptUpdate = true;
+  try {
+    const result = await page.evaluate(async () => {
+      const reg = await navigator.serviceWorker.ready;
+      const previous = reg.active;
+      const before = await caches.keys();
+      const state = new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('Update did not settle')), 10000);
+        reg.addEventListener('updatefound', () => {
+          const candidate = reg.installing;
+          const observe = () => {
+            if (['redundant', 'installed', 'activated'].includes(candidate.state)) {
+              clearTimeout(timeout);
+              resolve(candidate.state);
+            }
+          };
+          candidate.addEventListener('statechange', observe);
+          observe();
+        }, { once: true });
+      });
+      await reg.update();
+      return { state: await state, before, after: await caches.keys(),
+        preserved: reg.active === previous && previous.state === 'activated' && !reg.waiting };
+    });
+    assert.ok(brokenAssets > 0);
+    assert.equal(result.state, 'redundant');
+    assert.ok(result.preserved && result.before.length > 0);
+    assert.deepEqual(result.after, result.before);
+    console.log('Chromium installability checks passed and broken update kept the active shell');
+  } finally {
+    corruptUpdate = false;
+  }
+}
+
 async function exercise(engine) {
   const browser = await engine.launch();
   const context = await browser.newContext({
@@ -231,6 +281,7 @@ async function exercise(engine) {
     if (process.env.PROOF_DIR) await page.screenshot({ path: process.env.PROOF_DIR + '/' + engine.name() + '-held.png', fullPage: true });
     console.log(engine.name(), 'service worker support', await page.evaluate(() => 'serviceWorker' in navigator));
     await page.waitForFunction(() => !!navigator.serviceWorker?.controller);
+    if (engine === chromium) await checkFailedUpdate(page);
     await context.setOffline(true);
     await page.getByLabel('Sedang berpuasa').click();
     await page.waitForFunction(() => document.querySelectorAll('input[type=radio]')[1]?.checked);
