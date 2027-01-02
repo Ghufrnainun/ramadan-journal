@@ -102,7 +102,7 @@ export default function JourneyPage({ store, periods = unapproved }: {
   </main> : <p role="status">…</p>;
   const { day, season, entries, versions, status } = data;
   const editor = ['tracker', 'reflection', 'goals'].includes(path);
-  const props = { lang, journey, day, entries, run };
+  const props = { lang, journey, day, entries, versions, run };
   const switching = editor && (isLocalDay(selected) ? selected : data.today) !== day.date;
   return <MobileContainer className="p-4 text-foreground">
     <main className="mx-auto max-w-2xl space-y-4 break-words" aria-busy={busy}>
@@ -145,7 +145,7 @@ export default function JourneyPage({ store, periods = unapproved }: {
         </label>}
         {!switching && <>
           {path === 'tracker' && <Tracker key={day.date} {...props} />}
-          {path === 'reflection' && <JournalEditor key={day.date} {...props} versions={versions}
+          {path === 'reflection' && <JournalEditor key={day.date} {...props}
             onBeginEdit={() => {
               if (selected !== day.date) setQuery({ date: day.date }, { replace: true });
             }} />}

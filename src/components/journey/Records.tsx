@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { Lang } from '@/i18n';
-import { activities, type Day, type Entries, type Fasting, type JournalVersions, type Journey } from '@/lib/journey';
+import { activities, type Day, type DayVersions, type Entries, type Fasting, type JournalVersions, type Journey } from '@/lib/journey';
 import { formatFor } from '@/lib/journey/format';
 
 export type Run = (task: () => Promise<unknown>) => Promise<boolean>;
@@ -23,9 +23,29 @@ const labels = {
     tarawih: 'Tarawih', tadarus: 'Quran reading', charity: 'Charity' },
 };
 
-export function Tracker({ journey, day, entries, lang, run }: Props) {
+type TrackerProps = Props & { versions: DayVersions };
+
+function FastingReason({ journey, day, entries, lang, run, versions }: TrackerProps) {
   const id = lang === 'id';
-  const [reason, setReason] = useState(entries.fasting?.reason ?? '');
+  const [edit, setEdit] = useState<{ text: string; base: DayVersions }>();
+  const reason = edit?.text ?? entries.fasting?.reason ?? '';
+  const base = edit?.base ?? versions;
+  return <>
+    <label className="block">{id ? 'Alasan (opsional)' : 'Reason (optional)'}
+      <Input value={reason} onChange={e => setEdit({ text: e.target.value, base })} />
+    </label>
+    <Button variant="outline" onClick={async () => {
+      if (await run(() => journey.save(day, 'fasting', { state: 'not-fasting', reason },
+        base.fasting ?? null, base.origin))) setEdit(undefined);
+    }}>
+      {id ? 'Simpan alasan' : 'Save reason'}
+    </Button>
+  </>;
+}
+
+export function Tracker(props: TrackerProps) {
+  const { journey, day, entries, lang, run, versions } = props;
+  const id = lang === 'id';
   const state = entries.fasting?.state;
   const text = labels[lang];
   return <>
@@ -33,29 +53,23 @@ export function Tracker({ journey, day, entries, lang, run }: Props) {
       <legend>{id ? 'Puasa' : 'Fasting'}</legend>
       <label className="block">
         <input type="radio" name="fast" checked={!state}
-          onChange={() => run(() => journey.remove(day, 'fasting'))} />
+          onChange={() => run(() => journey.remove(day, 'fasting', versions.fasting ?? null, versions.origin))} />
         {' '}{id ? 'Belum dicatat' : 'Not recorded'}
       </label>
       {(['ongoing', 'completed', 'not-fasting'] as const).map((value: Fasting['state']) =>
         <label key={value} className="block">
           <input type="radio" name="fast" checked={value === state}
-            onChange={() => run(() => journey.save(day, 'fasting', { state: value }))} />
+            onChange={() => run(() => journey.save(day, 'fasting', { state: value }, versions.fasting ?? null, versions.origin))} />
           {' '}{text[value]}
         </label>)}
-      {state === 'not-fasting' && <>
-        <label className="block">{id ? 'Alasan (opsional)' : 'Reason (optional)'}
-          <Input value={reason} onChange={e => setReason(e.target.value)} />
-        </label>
-        <Button variant="outline" onClick={() => run(() => journey.save(day, 'fasting', { state, reason }))}>
-          {id ? 'Simpan alasan' : 'Save reason'}
-        </Button>
-      </>}
+      {state === 'not-fasting' && <FastingReason key={versions.origin} {...props} />}
     </fieldset>
     <fieldset className="space-y-2">
       <legend>{formatFor(lang).activities(activities.filter(name => entries[name]).length)}</legend>
       {activities.map(name => <label key={name} className="block">
         <input type="checkbox" checked={!!entries[name]} onChange={() => run(() =>
-          entries[name] ? journey.remove(day, name) : journey.save(day, name, true))} />
+          entries[name] ? journey.remove(day, name, versions[name], versions.origin)
+            : journey.save(day, name, true, null, versions.origin))} />
         {' '}{text[name]}
       </label>)}
     </fieldset>

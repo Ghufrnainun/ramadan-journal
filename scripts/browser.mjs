@@ -203,6 +203,37 @@ async function crossMidnight(browser) {
     assert.equal(rows.find(row => row.key.endsWith(':draft')).value.data.text, 'Synthetic newer draft');
     assert.equal(rows.find(row => row.key.endsWith(':journal')).value.data.text, 'Synthetic before midnight');
     console.log('Two real tabs preserved the draft and saved journal on a stale publication');
+
+    const tracker = origin + '/tracker?date=2026-02-19';
+    await page.goto(tracker);
+    await page.getByLabel('Tidak berpuasa').click();
+    const reason = page.getByLabel('Alasan (opsional)');
+    const saveReason = async text => {
+      await reason.fill(text);
+      await press(page, 'Simpan alasan');
+      await page.locator('main[aria-busy=false]').waitFor();
+    };
+    await saveReason('Synthetic original');
+    await saveReason('Synthetic change');
+    await press(page, 'Urungkan');
+    await page.locator('main[aria-busy=false]').waitFor();
+    assert.equal(await reason.inputValue(), 'Synthetic original');
+    const peer = await openPage(context);
+    await peer.goto(tracker);
+    const pending = peer.getByLabel('Alasan (opsional)');
+    await pending.fill('Synthetic unsaved');
+    await saveReason('Synthetic newer');
+    await press(peer, 'Simpan alasan');
+    await see(peer, 'Catatan berubah.');
+    assert.equal(await pending.inputValue(), 'Synthetic unsaved');
+    await peer.close();
+    await page.reload();
+    assert.equal(await reason.inputValue(), 'Synthetic newer');
+    await page.getByLabel('Belum dicatat').click();
+    await reason.waitFor({ state: 'hidden' });
+    await page.getByLabel('Tidak berpuasa').click();
+    assert.equal(await reason.inputValue(), '');
+    console.log('Fasting reason follows undo and reset, with stale edits kept for copying');
   } finally {
     await context.close();
   }

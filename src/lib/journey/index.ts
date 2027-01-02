@@ -18,6 +18,7 @@ type Item = Day & { kind: Kind; data: Entries[Kind] };
 type Target = Day & Goal & { id: string };
 type Store = Pick<PrivateStore, 'read' | 'list' | 'edit' | 'snapshot'>;
 export type JournalVersions = { journal: number | null; draft: number | null; origin?: string };
+export type DayVersions = JournalVersions & Partial<Record<Exclude<Kind, 'journal' | 'draft'>, number>>;
 const validZones = new Set<string>();
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 const kinds: Kind[] = [...activities, 'fasting', 'journal', 'draft'];
@@ -131,13 +132,13 @@ export function createJourney(store: Store) {
       validateDay(day);
       const { records, origin } = state ?? await store.snapshot();
       const values: Partial<Entries> = {};
-      const versions: JournalVersions = { journal: null, draft: null, origin };
+      const versions: DayVersions = { journal: null, draft: null, origin };
       const dates = history(records);
       for (const row of records) {
         if (!row.key.startsWith('day:' + day.date + ':')) continue;
         const { kind, data } = row.value as Item;
         Object.assign(values, { [kind]: data });
-        if (kind === 'journal' || kind === 'draft') versions[kind] = row.version;
+        versions[kind] = row.version;
       }
       return { entries: values, versions, goals: targets(records, day.seasonId), history: dates };
     },
@@ -146,8 +147,8 @@ export function createJourney(store: Store) {
       const rows = entries(await store.list('day:' + day.date + ':'));
       return Object.fromEntries(rows.map(row => [row.kind, row.data]));
     },
-    save<K extends Kind>(day: Day, kind: K, data: Entries[K], expectedVersion?: number | null) {
-      return save(day, kind, data, expectedVersion);
+    save<K extends Kind>(day: Day, kind: K, data: Entries[K], expectedVersion?: number | null, origin?: string) {
+      return save(day, kind, data, expectedVersion, undefined, origin);
     },
     saveDraft(day: Day, data: Journal, versions: JournalVersions) {
       return save(day, 'draft', data, versions.draft, undefined, versions.origin);
