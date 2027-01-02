@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Lang } from '@/i18n';
 import type { Journey } from '@/lib/journey';
 import { formatFor } from '@/lib/journey/format';
-import { seasonDay, type Season } from '@/lib/time';
+import { latestSeasons, seasonDay, type Season } from '@/lib/time';
 
 const names = {
   id: { days: 'Hari dalam musim', completed: 'Selesai berpuasa', ongoing: 'Sedang berpuasa',
@@ -18,7 +18,8 @@ export function Archive({ lang, journey, periods, today, history, open }: {
   open: (date: string) => void;
 }) {
   const [selection, setSelection] = useState('');
-  const season = periods.find(s => s.id === selection) ?? periods[periods.length - 1];
+  const seasons = latestSeasons(periods);
+  const season = seasons.find(s => s.id === selection) ?? seasons[seasons.length - 1];
   const [summary, setSummary] = useState<Awaited<ReturnType<Journey['recap']>>>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -36,7 +37,7 @@ export function Archive({ lang, journey, periods, today, history, open }: {
   return <>
     {season && <label>{id ? 'Musim' : 'Season'}{' '}
       <select className="bg-background" value={season.id} onChange={e => setSelection(e.target.value)}>
-        {periods.map(period => <option key={period.id} value={period.id}>{period.id} · {period.region}</option>)}
+        {seasons.map(period => <option key={period.id} value={period.id}>{period.id} · {period.region}</option>)}
       </select>
     </label>}
     {failed ? <p role="alert">{id ? 'Rekap gagal dimuat.' : 'Summary unavailable.'}</p>

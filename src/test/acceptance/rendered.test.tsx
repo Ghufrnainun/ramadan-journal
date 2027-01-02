@@ -2,6 +2,11 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { VerifiedSchedule } from '@/components/dashboard/VerifiedSchedule';
+import { Archive } from '@/components/journey/Archive';
+import { createJourney } from '@/lib/journey';
+import { createPrivateStore } from '@/lib/private';
+import { reconcileSeason } from '@/lib/time';
+import 'fake-indexeddb/auto';
 import { VerifiedReader } from '@/components/VerifiedReader';
 import { createScheduleService, defaultCityIndex, type ScheduleProfile } from '@/lib/time';
 import { ARABIC_EDITION, createReaderService, type ReaderService } from '@/lib/reader';
@@ -56,13 +61,33 @@ it('keeps the approved edition, footnotes, literal text and RTL metadata in both
   };
   try {
     for (const lang of ['id', 'en'] as const) {
-      await act(async () => root.render(<VerifiedReader lang={lang} position={position} service={service}
+      await act(async () => root.render(<VerifiedReader lang={lang} position={position} service={service} bookmarks={[position]}
         onPositionChange={vi.fn()} onBookmarkToggle={vi.fn()} />));
       expect(node.querySelector('[dir=rtl][lang=ar]')?.textContent).toBe('Synthetic RTL');
       expect(node.querySelector('[lang=id][dir=ltr]')?.textContent).toBe('<b>synthetic</b>  note 1  ');
       expect(node.querySelector('b')).toBeNull();
       expect(node.querySelector('a[href="https://quranenc.com/"]')?.textContent).toBe('Sumber: QuranEnc.com');
       expect(node.textContent).toContain('Example edition · Test · 1.2');
+      expect(node.querySelector('li a[href="https://quranenc.com/"]')?.textContent).toBe('Sumber: QuranEnc.com');
     }
+  } finally { close(); }
+});
+
+it('lists each archived season once and only calculates the latest revision', async () => {
+  const { node, root, close } = surface();
+  const journey = createJourney(createPrivateStore({ owner: { kind: 'guest' }, databaseName: crypto.randomUUID() }));
+  const boundary = (day: string) => ({
+    day, source: 'Fixture', reviewedAt: '2026-04-01T00:00:00Z', status: 'confirmed' as const,
+  });
+  const first = reconcileSeason(null, { id: 'id-1447', region: 'ID', revision: 1,
+    start: boundary('2026-02-19'), end: boundary('2026-03-19') }, 'Fixture')!;
+  const revised = reconcileSeason(first, { id: first.id, region: first.region, revision: 2,
+    start: boundary(first.start), end: boundary('2026-03-20') }, 'Fixture')!;
+  const recap = vi.spyOn(journey, 'recap').mockResolvedValue(null);
+  try {
+    await act(async () => root.render(<Archive lang="id" journey={journey} periods={[revised, first]}
+      today="2026-03-21" history={[]} open={vi.fn()} />));
+    expect(recap).toHaveBeenCalledWith(revised);
+    expect(node.querySelectorAll('option')).toHaveLength(1);
   } finally { close(); }
 });

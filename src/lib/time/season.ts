@@ -67,13 +67,17 @@ export function reconcileSeason(previous: Season | null, update: SeasonRevision,
   };
 }
 
-export function seasonForDay(seasons: readonly Season[], region: string, day: string) {
-  if (!isLocalDay(day)) return null;
+export function latestSeasons(seasons: readonly Season[]) {
   const byId = new Map<string, Season>();
   for (const season of seasons) {
-    if (season.region === region && (byId.get(season.id)?.revision ?? 0) < season.revision) byId.set(season.id, season);
+    if ((byId.get(season.id)?.revision ?? 0) < season.revision) byId.set(season.id, season);
   }
-  const sorted = [...byId.values()].sort((left, right) => left.start.localeCompare(right.start));
+  return [...byId.values()].sort((left, right) => left.start.localeCompare(right.start));
+}
+
+export function seasonForDay(seasons: readonly Season[], region: string, day: string) {
+  if (!isLocalDay(day)) return null;
+  const sorted = latestSeasons(seasons.filter(season => season.region === region));
   return sorted.find((season) => season.start <= day && day <= (season.end ? shiftLocalDay(season.end, 1) : shiftLocalDay(season.start, 29))) ??
     sorted.find((season) => season.start > day) ?? sorted[sorted.length - 1] ?? null;
 }

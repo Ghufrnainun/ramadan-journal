@@ -226,6 +226,7 @@ export function VerifiedReader({ lang, service = defaultReaderService, position,
           {number.format(item.surah)}:{number.format(item.ayah)}
           {item.translationEdition && ` · ${item.translationEdition.id} · ${item.translationEdition.version}`}
         </button>
+        {item.translationEdition && <> · <a className="underline" href="https://quranenc.com/">Sumber: QuranEnc.com</a></>}
       </li>)}</ul>
     </div>}
   </section>;
