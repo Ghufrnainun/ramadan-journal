@@ -102,7 +102,7 @@ interface SeasonRegion {
 }
 type SeasonResult = { status: 'available'; season: Season } |
   { status: 'held'; reason: 'region-unapproved' } |
-  { status: 'unavailable'; reason: 'invalid-input' | 'invalid-response' | 'request-failed' };
+  { status: 'unavailable'; reason: 'invalid-input' | 'invalid-response' | 'request-failed' | 'cancelled' };
 
 export function createSeasonService({
   profiles = [], fetch: fetcher = globalThis.fetch, now = () => new Date(),
@@ -115,9 +115,11 @@ export function createSeasonService({
 } = {}) {
   return {
     async load(region: string, year: number, signal?: AbortSignal): Promise<SeasonResult> {
+      if (signal?.aborted) return { status: 'unavailable', reason: 'cancelled' };
       if (!Number.isInteger(year) || year < 1 || year > 9_999) return { status: 'unavailable', reason: 'invalid-input' };
-      const profile = profiles.find((item) => item.region === region && item.authority.trim() && item.evidence.trim());
-      if (!profile) return { status: 'held', reason: 'region-unapproved' };
+      const approved = profiles.filter((item) => item.region === region && item.authority.trim() && item.evidence.trim());
+      if (approved.length !== 1) return { status: 'held', reason: 'region-unapproved' };
+      const [profile] = approved;
       const id = `${region.toLowerCase()}-${year}`;
       const upstream = regionalRevisions.filter((update) => update.id === id && update.region === region)
         .sort((left, right) => left.revision - right.revision);
@@ -126,12 +128,14 @@ export function createSeasonService({
       const authoritative = applyRevisions(null);
       if (authoritative?.status === 'confirmed') return { status: 'available', season: authoritative };
       const unavailable = (reason: 'invalid-response' | 'request-failed'): SeasonResult =>
-        authoritative ? { status: 'available', season: authoritative } : { status: 'unavailable', reason };
+        signal?.aborted ? { status: 'unavailable', reason: 'cancelled' } :
+          authoritative ? { status: 'available', season: authoritative } : { status: 'unavailable', reason };
       const deadline = requestDeadline(signal);
       try {
         const response = await fetcher(`https://api.aladhan.com/v1/hToGCalendar/9/${year}`, { method: 'GET', cache: 'no-store', signal: deadline.signal });
-        if (!response.ok) return unavailable('request-failed');
+        if (deadline.signal.aborted || !response.ok) return unavailable('request-failed');
         const payload = await response.json();
+        if (deadline.signal.aborted) return unavailable('request-failed');
         const days: unknown[] = payload?.data;
         if (payload?.code !== 200 || !Array.isArray(days) || ![29, 30].includes(days.length)) return unavailable('invalid-response');
         const parsed = days.map((value, index) => {

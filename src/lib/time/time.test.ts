@@ -213,3 +213,51 @@ describe('regional calculation', () => {
     expect(result).toEqual({ status: 'unavailable', reason: 'invalid-response' });
   });
 });
+
+it.each(['valid', 'invalid'] as const)('discards an older saved timetable after a %s no-store reply', async (condition) => {
+  const saved = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => { saved.set(key, value); },
+  };
+  const fetcher = vi.fn(async () => eqResponse());
+  const options = { profiles: [eqProfile], fetch: fetcher, now: () => now, storage };
+  await createScheduleService(options).load(city, day);
+
+  fetcher.mockImplementation(async () => eqResponse(
+    condition === 'valid' ? {} : { tanggal_lengkap: '2026-02-18' }, {}, { 'Cache-Control': 'private, no-store' },
+  ));
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({
+    status: condition === 'valid' ? 'available' : 'unavailable',
+  });
+
+  fetcher.mockRejectedValue(new TypeError('offline after restart'));
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({ status: 'unavailable' });
+});
+
+it('does not reset the permitted cache age when the proxy reports an already-aged timetable', async () => {
+  let cached: string | null = null;
+  let clock = now.getTime();
+  const storage = {
+    getItem: () => cached,
+    setItem: (_key: string, value: string) => { cached = value; },
+    removeItem: () => { cached = null; },
+  };
+  const fetcher = vi.fn(async () => eqResponse({}, {}, { Age: '9' }));
+  const options = { profiles: [{ ...eqProfile, cacheMaxAgeMs: 10_000 }], fetch: fetcher, now: () => new Date(clock), storage };
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({ status: 'available', saved: false });
+  fetcher.mockRejectedValue(new TypeError('offline'));
+  clock += 1_001;
+  expect(await createScheduleService(options).load(city, day)).toMatchObject({ status: 'unavailable' });
+});
+
+it('rejects inconsistent day ordinals from an otherwise matching seasonal timetable', async () => {
+  const service = createScheduleService({
+    profiles: [{ ...eqProfile, endpoint: 'imsakiyah' }],
+    fetch: async () => eqResponse({}, {
+      masehi: '2026', perkiraan: false, status: 'definitif', mulai: day, selesai: '2026-03-19',
+      imsakiyah: [{ tanggal: 2, tanggal_masehi: day, ...times }],
+    }),
+  });
+  expect(await service.load(city, day)).toEqual({ status: 'unavailable', reason: 'invalid-response' });
+});

@@ -1,5 +1,5 @@
 import { requestDeadline } from './request';
-import { cityLocalDay, clockInstant, explicitInstant, gregorianFromDmy, isIanaZone, isLocalDay, shiftLocalDay } from './date';
+import { cityLocalDay, clockInstant, dayDistance, explicitInstant, gregorianFromDmy, isIanaZone, isLocalDay, shiftLocalDay } from './date';
 import type { City, CityId } from './cities';
 
 const events = ['imsak', 'subuh', 'dzuhur', 'ashar', 'maghrib', 'isya'] as const;
@@ -114,7 +114,7 @@ function parseSchedule(body: unknown, city: City, profile: ScheduleProfile, day:
     const matches = rows.map(record).filter((row) => row?.[dayField] === day);
     const row = matches[0];
     if (matches.length !== 1 || !row || (row.timezone !== undefined && row.timezone !== city.zone) ||
-      (!seasonal && row.tanggal !== Number(date))) return null;
+      row.tanggal !== (seasonal ? dayDistance(data.mulai as string, day) + 1 : Number(date))) return null;
     return parseEvents(row, profile, day);
   }
   const meta = record(data.meta);
@@ -155,9 +155,10 @@ export function createScheduleService({
           revision: profile.revision, fetchedAt, events: parsed,
         } };
       };
+      let cacheAllowed = maxAge > 0;
       const readSaved = (reason: Unavailable): ScheduleResult => {
         if (signal?.aborted) return fail('cancelled');
-        if (storage && maxAge > 0) {
+        if (storage && cacheAllowed) {
           try {
             const entry = JSON.parse(storage.getItem(cacheKey) ?? 'null');
             const age = now().getTime() - entry?.fetchedAt;
@@ -176,8 +177,19 @@ export function createScheduleService({
       const deadline = requestDeadline(signal);
       try {
         response = await fetcher(url, { method: 'GET', cache: 'no-store', signal: deadline.signal });
-        if (!response.ok) return readSaved('request-failed');
+        if (signal?.aborted) return fail('cancelled');
+        if (!response.ok || deadline.signal.aborted) return readSaved('request-failed');
+        if (/\bno-store\b/i.test(response.headers.get('cache-control') ?? '')) {
+          cacheAllowed = false;
+          try {
+            if (storage?.removeItem) storage.removeItem(cacheKey);
+            else if (storage?.getItem(cacheKey) != null) storage.setItem(cacheKey, 'null');
+          } catch {
+            // This request must still bypass storage even if invalidation fails.
+          }
+        }
         body = await response.json();
+        if (deadline.signal.aborted) return readSaved('request-failed');
       } catch {
         return readSaved(response ? 'invalid-response' : 'request-failed');
       } finally {
@@ -187,13 +199,13 @@ export function createScheduleService({
       const fetchedAt = now().getTime();
       const result = available(body, fetchedAt, false);
       if (!result) return readSaved('invalid-response');
-      if (storage && maxAge > 0) {
+      if (storage && cacheAllowed) {
+        const ageHeader = response.headers.get('age') ?? '0';
+        const ageMs = /^\d+$/.test(ageHeader) ? Number(ageHeader) * 1_000 : 0;
         try {
-          if (/\bno-store\b/i.test(response.headers.get('cache-control') ?? '')) {
-            storage.removeItem?.(cacheKey);
-          } else {
-            storage.setItem(cacheKey, JSON.stringify({ body: minimalCachePayload(body, profile, day), fetchedAt }));
-          }
+          storage.setItem(cacheKey, JSON.stringify({
+            body: minimalCachePayload(body, profile, day), fetchedAt: fetchedAt - ageMs,
+          }));
         } catch {
           // A failed cache write does not invalidate the verified network response.
         }

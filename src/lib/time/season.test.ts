@@ -98,3 +98,31 @@ it('keeps a confirmed start when the forecast end would yield a 28-day season', 
   }, 'Synthetic authority');
   expect(updated).toMatchObject({ start: '2026-02-19', startStatus: 'confirmed', end: null, status: 'estimated' });
 });
+
+it('does not select either authority when two active profiles claim the same region', async () => {
+  const profile = { region: 'ID', authority: 'Synthetic authority', evidence: 'synthetic', revision: 2 };
+  const service = createSeasonService({
+    profiles: [profile, { ...profile, authority: 'Another authority' }],
+    regionalRevisions: [{ ...estimate, id: 'id-1447', revision: 2,
+      start: boundary('2026-02-19', 'confirmed', profile.authority), end: boundary('2026-03-20', 'confirmed', profile.authority),
+    }],
+    fetch: async () => { throw new Error('Ambiguous regions must contact no vendor'); },
+  });
+  expect(await service.load('ID', 1447)).toEqual({ status: 'held', reason: 'region-unapproved' });
+});
+
+it('drops a cancelled calendar response even when the transport completes anyway', async () => {
+  const data = Array.from({ length: 29 }, (_, index) => ({
+    gregorian: { date: new Date(Date.UTC(2026, 1, 19 + index)).toISOString().slice(0, 10).split('-').reverse().join('-') },
+    hijri: { month: { number: 9 }, year: '1447', day: String(index + 1) },
+  }));
+  const request = new AbortController();
+  const service = createSeasonService({
+    profiles: [{ region: 'ID', authority: 'Test', evidence: 'synthetic', revision: 1 }],
+    fetch: async () => {
+      request.abort();
+      return Response.json({ code: 200, data });
+    },
+  });
+  expect(await service.load('ID', 1447, request.signal)).toEqual({ status: 'unavailable', reason: 'cancelled' });
+});
